@@ -1,0 +1,30 @@
+node_modules/
+dist/
+*.log
+.env
+.DS_Store
+*.tgz
+.vscode/
+.idea/
+
+# Frontend
+frontend/dist/
+frontend/node_modules/
+
+# Backend
+backend/dist/
+backend/node_modules/
+backend/.env
+
+# Game Engine
+game-engine/dist/
+game-engine/node_modules/
+
+# Database
+*.db
+prisma/migrations/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
