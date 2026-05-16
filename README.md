@@ -92,7 +92,12 @@ DATABASE_URL="postgresql://postgres:postgres@localhost:5432/thousand?schema=publ
 JWT_SECRET="your-super-secret-jwt-key"
 ```
 
-Запустите PostgreSQL и выполните миграции:
+Запустите PostgreSQL (через Docker):
+```bash
+docker run -d --name thousand-db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=thousand -p 5432:5432 postgres:15-alpine
+```
+
+Выполните миграции:
 ```bash
 cd backend
 npx prisma migrate dev --name init

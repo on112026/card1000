@@ -64,6 +64,7 @@ export default function GameTable() {
   const [showTrickEndDelay, setShowTrickEndDelay] = useState<boolean>(false)
   const [lastCompletedTrick, setLastCompletedTrick] = useState<any[]>([])
   const previousTricksLengthRef = useRef<number>(0)
+  const trickEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // State for score history table (last 10 rounds)
   const [scoreHistory, setScoreHistory] = useState<Array<{
@@ -288,6 +289,39 @@ export default function GameTable() {
     return totalPoints
   }
 
+  // Определение позиции игрока на столе (где он сидит)
+  // Возвращает: 'bottom' | 'top-left' | 'top-right'
+  const getPlayerSeatPosition = (playerId: string): string => {
+    if (!gameState) return 'bottom'
+    
+    const playerIndex = gameState.players.findIndex(p => p.id === playerId)
+    const currentUserIndex = gameState.players.findIndex(p => p.id === user?.id)
+    
+    // Вычисляем позицию по часовой стрелке относительно текущего пользователя
+    // Индекс 0 = текущий пользователь = bottom
+    // Индекс 1 = следующий по часовой = top-left
+    // Индекс 2 = последний = top-right
+    const relativeIndex = (playerIndex - currentUserIndex + gameState.players.length) % gameState.players.length
+    
+    if (relativeIndex === 0) return 'bottom'      // Текущий пользователь
+    if (relativeIndex === 1) return 'top-left'   // Следующий по часовой
+    if (relativeIndex === 2) return 'top-right'  // Последний
+    
+    return 'bottom'
+  }
+
+  // Получить карты для каждой позиции на столе (по месту игрока)
+  const getCardsBySeat = (): { [key: string]: any } => {
+    if (!gameState || gameState.currentTrick.length === 0) return {}
+    
+    const cardsBySeat: { [key: string]: any } = {}
+    gameState.currentTrick.forEach(cardInTrick => {
+      const seatPosition = getPlayerSeatPosition(cardInTrick.playerId)
+      cardsBySeat[seatPosition] = cardInTrick
+    })
+    return cardsBySeat
+  }
+
   // Check if player has a marriage in hand
   const getAvailableMarriages = () => {
     if (!currentPlayer || !gameState) return []
@@ -337,25 +371,44 @@ export default function GameTable() {
     
     // Check if a trick was just completed (tricks length increased)
     if (currentTricksLength > previousTricksLengthRef.current && currentTricksLength > 0) {
-      // A trick was completed, show delay
-      // Save the last completed trick
+      // Clear any existing timer first
+      if (trickEndTimerRef.current) {
+        clearTimeout(trickEndTimerRef.current);
+        trickEndTimerRef.current = null;
+      }
+      
+      // Immediately hide the delay state
+      setShowTrickEndDelay(false);
+      setLastCompletedTrick([]);
+      
+      // Get the last completed trick
       const lastTrick = gameState.tricks[gameState.tricks.length - 1];
-      setLastCompletedTrick(lastTrick.cards || []);
       
-      setShowTrickEndDelay(true);
-      
-      // Update previous tricks length immediately to prevent re-trigger
-      previousTricksLengthRef.current = currentTricksLength;
-      
-      // Hide delay after 1.5 seconds
-      const timer = setTimeout(() => {
-        setShowTrickEndDelay(false);
-        setLastCompletedTrick([]);
-      }, 1500);
-      
-      return () => clearTimeout(timer);
+      // Use setTimeout to ensure state updates are properly sequenced
+      setTimeout(() => {
+        setLastCompletedTrick(lastTrick.cards || []);
+        setShowTrickEndDelay(true);
+        
+        // Update previous tricks length immediately to prevent re-trigger
+        previousTricksLengthRef.current = currentTricksLength;
+        
+        // Hide delay after 2 seconds using the ref for proper cleanup
+        trickEndTimerRef.current = setTimeout(() => {
+          setShowTrickEndDelay(false);
+          setLastCompletedTrick([]);
+          trickEndTimerRef.current = null;
+        }, 2000);
+      }, 0);
     }
-  }, [gameState?.tricks.length, gameState?.tricks]);
+    
+    // Cleanup function to clear timer on unmount or before effect re-runs
+    return () => {
+      if (trickEndTimerRef.current) {
+        clearTimeout(trickEndTimerRef.current);
+        trickEndTimerRef.current = null;
+      }
+    };
+  }, [gameState?.tricks.length]);
 
   if (!gameState) {
     return (
@@ -427,7 +480,7 @@ export default function GameTable() {
 
       <main className="container mx-auto px-4 py-6">
         {/* Game Table - Fixed Layout */}
-        <div className="relative min-h-[700px] bg-table-green rounded-2xl p-6 shadow-2xl border-4 border-amber-900/30">
+        <div className="relative min-h-[730px] bg-table-green rounded-2xl p-6 shadow-2xl border-4 border-amber-900/30">
           
           {/* Top Players Area - One on left, one on right */}
           <div className="absolute top-6 left-0 right-0 flex justify-between px-4">
@@ -535,53 +588,186 @@ export default function GameTable() {
           {/* Right Player Area - removed since top players cover this */}
 
           {/* Center Area - Current Trick and Talon */}
-          <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-96">
-            {/* Current Trick */}
-            {gameState.currentTrick.length > 0 && (
-              <div className="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 mb-4 border border-gray-600">
-                <h3 className="text-lg font-semibold text-white mb-4 text-center">Current Trick</h3>
-                <div className="flex gap-3 justify-center">
-                  {gameState.currentTrick.map((cardInTrick, index) => (
-                    <div
-                      key={index}
-                      className="bg-white text-black rounded-lg p-3 w-20 h-28 flex flex-col items-center justify-center shadow-lg"
-                    >
-                      <div className="text-xl font-bold">{cardInTrick.card.rank}</div>
-                      <div className={`text-2xl ${
-                        cardInTrick.card.suit === 'hearts' || cardInTrick.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
-                      }`}>
-                        {cardInTrick.card.suit === 'hearts' ? '♥' :
-                         cardInTrick.card.suit === 'diamonds' ? '♦' :
-                         cardInTrick.card.suit === 'clubs' ? '♣' : '♠'}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Last Completed Trick (shown during delay) */}
-            {showTrickEndDelay && lastCompletedTrick.length > 0 && (
-              <div className="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 mb-4 border border-yellow-500">
+          <div className="absolute top-[30%] left-1/2 transform -translate-x-1/2 -translate-y-1/2">
+            {/* Show Completed Trick instead of current trick during delay */}
+            {showTrickEndDelay && lastCompletedTrick.length > 0 ? (
+              // Completed Trick - 3 Fixed Slots with same layout
+              <div className="bg-gray-800/90 backdrop-blur-sm rounded-xl p-4 border border-yellow-500">
                 <h3 className="text-lg font-semibold text-yellow-400 mb-4 text-center">Completed Trick</h3>
-                <div className="flex gap-3 justify-center">
-                  {lastCompletedTrick.map((cardInTrick, index) => (
-                    <div
-                      key={index}
-                      className="bg-white text-black rounded-lg p-3 w-20 h-28 flex flex-col items-center justify-center shadow-lg"
-                    >
-                      <div className="text-xl font-bold">{cardInTrick.card.rank}</div>
-                      <div className={`text-2xl ${
-                        cardInTrick.card.suit === 'hearts' || cardInTrick.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
-                      }`}>
-                        {cardInTrick.card.suit === 'hearts' ? '♥' :
-                         cardInTrick.card.suit === 'diamonds' ? '♦' :
-                         cardInTrick.card.suit === 'clubs' ? '♣' : '♠'}
-                      </div>
-                    </div>
-                  ))}
+                
+                {/* Top Row - Two fixed slots */}
+                <div className="flex justify-between w-[400px] mb-4">
+                  {/* Top-Left Slot */}
+                  {(() => {
+                    const cardData = lastCompletedTrick.find(c => getPlayerSeatPosition(c.playerId) === 'top-left')
+                    if (cardData) {
+                      return (
+                        <div className="bg-white text-black rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center shadow-lg">
+                          <div className="text-xl font-bold">{cardData.card.rank}</div>
+                          <div className={`text-2xl ${
+                            cardData.card.suit === 'hearts' || cardData.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
+                          }`}>
+                            {cardData.card.suit === 'hearts' ? '♥' :
+                             cardData.card.suit === 'diamonds' ? '♦' :
+                             cardData.card.suit === 'clubs' ? '♣' : '♠'}
+                          </div>
+                          <div className="text-xs text-gray-500 mt-1">
+                            {gameState.players.find(p => p.id === cardData.playerId)?.nickname.substring(0, 8)}
+                          </div>
+                        </div>
+                      )
+                    }
+                    return <div className="w-20 h-28" />
+                  })()}
+                  
+                  {/* Top-Right Slot */}
+                  {(() => {
+                    const cardData = lastCompletedTrick.find(c => getPlayerSeatPosition(c.playerId) === 'top-right')
+                    if (cardData) {
+                      return (
+                        <div className="bg-white text-black rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center shadow-lg">
+                          <div className="text-xl font-bold">{cardData.card.rank}</div>
+                          <div className={`text-2xl ${
+                            cardData.card.suit === 'hearts' || cardData.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
+                          }`}>
+                            {cardData.card.suit === 'hearts' ? '♥' :
+                             cardData.card.suit === 'diamonds' ? '♦' :
+                             cardData.card.suit === 'clubs' ? '♣' : '♠'}
+                          </div>
+                          <div className="text-xs text-gray-500 mt-1">
+                            {gameState.players.find(p => p.id === cardData.playerId)?.nickname.substring(0, 8)}
+                          </div>
+                        </div>
+                      )
+                    }
+                    return <div className="w-20 h-28" />
+                  })()}
+                </div>
+                
+                {/* Bottom Row - Center slot */}
+                <div className="flex justify-center">
+                  {(() => {
+                    const cardData = lastCompletedTrick.find(c => getPlayerSeatPosition(c.playerId) === 'bottom')
+                    if (cardData) {
+                      return (
+                        <div className="bg-white text-black rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center shadow-lg">
+                          <div className="text-xl font-bold">{cardData.card.rank}</div>
+                          <div className={`text-2xl ${
+                            cardData.card.suit === 'hearts' || cardData.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
+                          }`}>
+                            {cardData.card.suit === 'hearts' ? '♥' :
+                             cardData.card.suit === 'diamonds' ? '♦' :
+                             cardData.card.suit === 'clubs' ? '♣' : '♠'}
+                          </div>
+                          <div className="text-xs text-gray-500 mt-1">
+                            {gameState.players.find(p => p.id === cardData.playerId)?.nickname.substring(0, 8)}
+                          </div>
+                        </div>
+                      )
+                    }
+                    return <div className="w-20 h-28" />
+                  })()}
                 </div>
               </div>
+            ) : (
+              // Current Trick - 3 Fixed Slots (always visible during trick_playing)
+              gameState.phase === 'trick_playing' && (() => {
+                const cardsBySeat = getCardsBySeat()
+                return (
+                <div className="bg-gray-800/90 backdrop-blur-sm rounded-xl p-4 border border-gray-600">
+                  <h3 className="text-lg font-semibold text-white mb-4 text-center">Current Trick</h3>
+                  
+                  {/* Top Row - Two fixed slots */}
+                  <div className="flex justify-between w-[400px] mb-4">
+                    {/* Top-Left Slot - Fixed position (for left opponent) */}
+                    {(() => {
+                      const cardData = cardsBySeat['top-left']
+                      if (cardData) {
+                        return (
+                          <div className="bg-white text-black rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center shadow-lg">
+                            <div className="text-xl font-bold">{cardData.card.rank}</div>
+                            <div className={`text-2xl ${
+                              cardData.card.suit === 'hearts' || cardData.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
+                            }`}>
+                              {cardData.card.suit === 'hearts' ? '♥' :
+                               cardData.card.suit === 'diamonds' ? '♦' :
+                               cardData.card.suit === 'clubs' ? '♣' : '♠'}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              {gameState.players.find(p => p.id === cardData.playerId)?.nickname.substring(0, 8)}
+                            </div>
+                          </div>
+                        )
+                      }
+                      // Empty slot placeholder
+                      return (
+                        <div className="bg-gray-700/50 border-2 border-dashed border-gray-600 rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center">
+                          <div className="text-gray-500 text-xs">Ожидает</div>
+                        </div>
+                      )
+                    })()}
+                    
+                    {/* Top-Right Slot - Fixed position (for right opponent) */}
+                    {(() => {
+                      const cardData = cardsBySeat['top-right']
+                      if (cardData) {
+                        return (
+                          <div className="bg-white text-black rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center shadow-lg">
+                            <div className="text-xl font-bold">{cardData.card.rank}</div>
+                            <div className={`text-2xl ${
+                              cardData.card.suit === 'hearts' || cardData.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
+                            }`}>
+                              {cardData.card.suit === 'hearts' ? '♥' :
+                               cardData.card.suit === 'diamonds' ? '♦' :
+                               cardData.card.suit === 'clubs' ? '♣' : '♠'}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              {gameState.players.find(p => p.id === cardData.playerId)?.nickname.substring(0, 8)}
+                            </div>
+                          </div>
+                        )
+                      }
+                      // Empty slot placeholder
+                      return (
+                        <div className="bg-gray-700/50 border-2 border-dashed border-gray-600 rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center">
+                          <div className="text-gray-500 text-xs">Ожидает</div>
+                        </div>
+                      )
+                    })()}
+                  </div>
+                  
+                  {/* Bottom Row - Center slot (for current player) */}
+                  <div className="flex justify-center">
+                    {(() => {
+                      const cardData = cardsBySeat['bottom']
+                      if (cardData) {
+                        return (
+                          <div className="bg-white text-black rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center shadow-lg">
+                            <div className="text-xl font-bold">{cardData.card.rank}</div>
+                            <div className={`text-2xl ${
+                              cardData.card.suit === 'hearts' || cardData.card.suit === 'diamonds' ? 'text-red-600' : 'text-black'
+                            }`}>
+                              {cardData.card.suit === 'hearts' ? '♥' :
+                               cardData.card.suit === 'diamonds' ? '♦' :
+                               cardData.card.suit === 'clubs' ? '♣' : '♠'}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              {gameState.players.find(p => p.id === cardData.playerId)?.nickname.substring(0, 8)}
+                            </div>
+                          </div>
+                        )
+                      }
+                      // Empty slot placeholder
+                      return (
+                        <div className="bg-gray-700/50 border-2 border-dashed border-gray-600 rounded-lg p-2 w-20 h-28 flex flex-col items-center justify-center">
+                          <div className="text-gray-500 text-xs">Ожидает</div>
+                        </div>
+                      )
+                    })()}
+                  </div>
+                </div>
+                )
+              })()
             )}
 
             {/* Talon Display */}
@@ -600,8 +786,6 @@ export default function GameTable() {
                 </div>
               </div>
             )}
-
-            {/* Trick End Delay Overlay - removed as requested */}
           </div>
 
           {/* Score History Table - Right Side Panel */}
