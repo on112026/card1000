@@ -79,6 +79,7 @@ export function createGameState(
     discard: [],
     roundNumber: 1,
     goldenKon: false,
+    goldenKonWon: false,
     rules: finalRules,
     logs: [],
     createdAt: Date.now(),
@@ -619,16 +620,34 @@ function scoreRound(gameState: GameState): GameState {
   const bidderPoints = playerPoints.get(newState.bidderId!) || 0;
   const bidMade = bidderPoints >= newState.bid;
   const exactBid = bidderPoints === newState.bid; // For some rules
+  
+  // Golden Kon: check if someone took their bid (if golden kon is active)
+  if (newState.goldenKon && bidMade && !newState.goldenKonWon) {
+    newState.goldenKonWon = true;
+    addLog(newState, {
+      playerId: newState.bidderId!,
+      action: 'GOLDEN_KON_WON',
+      data: { bid: newState.bid, points: bidderPoints },
+      description: `Golden Kon won! ${newState.players.find(p => p.id === newState.bidderId)?.nickname} took bid ${newState.bid}`
+    });
+  }
     
+  // Calculate score multiplier for Golden Kon (double points for rounds 1-3)
+  const goldenKonMultiplier = newState.goldenKon ? 2 : 1;
+  
   // Update scores
   for (const player of newState.players) {
     const points = playerPoints.get(player.id)!;
+    
+    // Apply Golden Kon multiplier
+    const adjustedPoints = points * goldenKonMultiplier;
+    const adjustedBid = newState.bid * goldenKonMultiplier;
         
     if (player.id === newState.bidderId) {
       // Bidder scoring
       if (bidMade) {
-        // Made the bid - gain the bid amount
-        player.score += newState.bid;
+        // Made the bid - gain the bid amount (with golden kon multiplier)
+        player.score += adjustedBid;
                 
         // Check for "write-off" (роспись) - if bidder got exactly 0 tricks
         if (newState.tricks.filter(t => t.winnerId === player.id).length === 0) {
@@ -642,8 +661,8 @@ function scoreRound(gameState: GameState): GameState {
           player.marriagePoints = 0; // Also reset marriage points
         }
       } else {
-        // Missed the bid - lose the bid amount
-        player.score -= newState.bid;
+        // Missed the bid - lose the bid amount (with golden kon multiplier)
+        player.score -= adjustedBid;
                 
         // Check for bolts (3 zeros in a row or total)
         if (bidderPoints === 0) {
@@ -671,8 +690,8 @@ function scoreRound(gameState: GameState): GameState {
         }
       }
     } else {
-      // Other players: gain their points
-      player.score += points;
+      // Other players: gain their points (with golden kon multiplier)
+      player.score += adjustedPoints;
     }
         
     // Note: Marriage points are already added to trick.points in finishTrick(),
@@ -693,7 +712,7 @@ function scoreRound(gameState: GameState): GameState {
         
     // Barrel jump rule: must jump by 120+ points
     if (player.isOnBarrel && player.score > newState.rules.barrelAt) {
-      const lastScore = player.score - points;
+      const lastScore = player.score - adjustedPoints;
       if (lastScore < newState.rules.barrelAt) {
         // Just got on barrel
         addLog(newState, {
@@ -744,6 +763,20 @@ function scoreRound(gameState: GameState): GameState {
   } else {
     // Prepare state for next round
     newState.roundNumber++;
+    
+    // Golden Kon: if round 3 completed and nobody took their bid, reset all scores
+    if (newState.goldenKon && !newState.goldenKonWon && newState.roundNumber === 4) {
+      addLog(newState, {
+        playerId: undefined,
+        action: 'GOLDEN_KON_FAILED',
+        data: {},
+        description: 'Golden Kon failed! Nobody took their bid. All scores reset to 0.'
+      });
+      // Reset all player scores to 0
+      for (const player of newState.players) {
+        player.score = 0;
+      }
+    }
     
     // Rotate dealer
     newState.dealerIndex = getNextPlayerIndex(newState.dealerIndex, newState.players.length);

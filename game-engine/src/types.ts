@@ -120,6 +120,7 @@ export interface GameState {
   discard: Card[];         // Cards discarded to opponents
   roundNumber: number;
   goldenKon: boolean;      // Golden kon (last 3 rounds)
+  goldenKonWon: boolean;   // Whether someone took their bid during golden kon
   rules: RuleSet;           // Selected rule set
   logs: GameLogEntry[];     // Full audit log
   createdAt: number;

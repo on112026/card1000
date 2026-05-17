@@ -83,6 +83,7 @@ export interface GameState {
     discard: Card[];
     roundNumber: number;
     goldenKon: boolean;
+    goldenKonWon: boolean;
     rules: RuleSet;
     logs: GameLogEntry[];
     createdAt: number;
