@@ -166,45 +166,74 @@ export class BotBrain {
   }
   
   /**
-   * Decide on bidding
+   * Decide on bidding with detailed analysis
    */
-  public decideBid(): { action: 'bid' | 'pass'; amount?: number } {
+  public decideBid(): { action: 'bid' | 'pass'; amount?: number; reason: string } {
     const bot = this.gameState.players.find(p => p.id === this.botId);
-    if (!bot) return { action: 'pass' };
+    if (!bot) return { action: 'pass', reason: 'Bot not found' };
     
     const currentBid = this.gameState.bid;
+    
+    // Check if bot can bid at all (dark bid rule: score <= -120 cannot raise bid)
+    // Exception: player can always open with 100 when currentBid === 0
+    if (bot.score <= -120 && currentBid > 0) {
+      const reason = `Cannot bid with score ${bot.score} <= -120`;
+      return { action: 'pass', reason };
+    }
+    
     const handStrength = this.evaluateHand(bot.hand);
     const talonExpectation = this.calculateTalonExpectation(this.gameState.talon);
+    const expectedScore = handStrength + talonExpectation;
     
-    // If no one has bid yet
+    // Calculate maximum safe bid based on score
+    const maxScore = bot.score + 120;
+    const maxSafeBid = Math.min(200, maxScore);
+    
+    // Save last decision for logging
+    let reason = '';
+    
+    // If no one has bid yet - need strong hand to open
     if (currentBid === 0) {
-      // Open with 100 if hand is decent
-      if (handStrength >= 30) {
-        return { action: 'bid', amount: 100 };
+      // Need at least 50 to open with 100
+      if (handStrength >= 50) {
+        reason = `Strong hand to open: strength=${handStrength}, safeBid=${maxSafeBid}`;
+        return { action: 'bid', amount: 100, reason };
+      } else if (handStrength >= 35) {
+        // Moderate hand - might open with 100 but need good talon
+        if (talonExpectation >= 15) {
+          reason = `Moderate hand (${handStrength}) but good talon (${talonExpectation}), opening anyway`;
+          return { action: 'bid', amount: 100, reason };
+        }
+        reason = `Hand too weak to open: strength=${handStrength}, talon expected=${talonExpectation}`;
+        return { action: 'pass', reason };
       }
-      return { action: 'pass' };
+      reason = `Hand too weak: strength=${handStrength}`;
+      return { action: 'pass', reason };
     }
     
-    // Calculate expected total
-    const expectedScore = handStrength + talonExpectation;
+    // Someone has bid - calculate if we can beat it
     const bidToBeat = currentBid + this.gameState.rules.biddingStep;
     
-    // Risk assessment - don't overbid
-    const maxSafeBid = Math.min(200, bot.score + 120);
-    
-    if (expectedScore >= bidToBeat && bidToBeat <= maxSafeBid) {
-      // Good hand - bid higher
-      const proposedBid = Math.max(100, currentBid + this.gameState.rules.biddingStep);
-      return { action: 'bid', amount: Math.min(proposedBid, 200) };
+    // Check if we can realistically meet the bid
+    if (expectedScore >= bidToBeat - 10) {
+      // We can likely meet this bid
+      if (bidToBeat <= maxSafeBid) {
+        reason = `Can likely meet bid: expected=${expectedScore}, bidToBeat=${bidToBeat}, maxSafe=${maxSafeBid}`;
+        return { action: 'bid', amount: Math.min(bidToBeat, 200), reason };
+      } else {
+        // Bid is higher than safe but we might make it
+        if (expectedScore >= bidToBeat + 10) {
+          reason = `Risky but doable: expected=${expectedScore}, bid=${bidToBeat}`;
+          return { action: 'bid', amount: Math.min(bidToBeat, 200), reason };
+        }
+        reason = `Bid too risky: expected=${expectedScore}, bid=${bidToBeat}, maxSafe=${maxSafeBid}`;
+        return { action: 'pass', reason };
+      }
     }
     
-    // Pass if bid is too high or random chance
-    if (currentBid >= maxSafeBid || Math.random() < 0.35) {
-      return { action: 'pass' };
-    }
-    
-    // Counter-bid if reasonable
-    return { action: 'bid', amount: Math.min(bidToBeat, maxSafeBid) };
+    // Can't meet the bid - pass
+    reason = `Cannot meet bid: expected=${expectedScore}, need=${bidToBeat}`;
+    return { action: 'pass', reason };
   }
   
   /**
@@ -267,103 +296,332 @@ export class BotBrain {
   }
   
   /**
-   * Main decision making for playing a card
+   * Main decision making for playing a card - FIXED VERSION
    */
   public decidePlayCard(): Card | null {
     const bot = this.gameState.players.find(p => p.id === this.botId);
     if (!bot) return null;
-    
-    const validCards = getValidCards(bot.hand, this.gameState.currentTrick, this.gameState.trumpSuit);
+
+    let validCards = getValidCards(bot.hand, this.gameState.currentTrick, this.gameState.trumpSuit);
     if (validCards.length === 0) return null;
+
+    const isLeading = this.gameState.currentTrick.length === 0;
+    const hasTakenAnyTrick = bot.tricksWon > 0;
+
+    // Update tracking
+    for (const entry of this.gameState.currentTrick) {
+      this.markCardPlayed(entry.card);
+    }
+
+    // ====================== ОСНОВНАЯ ЛОГИКА ======================
+    if (isLeading) {
+      return this.decideLeadCard(validCards);
+    } else {
+      return this.decideFollowSuit(validCards);   // ← Самое важное исправление
+    }
+  }
+
+  /**
+   * Логика первого хода (we are leading)
+   */
+  private decideLeadCard(validCards: Card[]): Card {
+    const bot = this.gameState.players.find(p => p.id === this.botId);
+    if (!bot) return validCards[0];
+
+    // === 1. Lead Ace ===
+    const ace = this.tryLeadAce(validCards);
+    if (ace) {
+      console.log(`[Bot Strategy] Leading with Ace: ${ace.rank}${ace.suit}`);
+      return ace;
+    }
+
+    // === 2. MARRIAGE ===
+    // If we've already taken a trick, try to declare marriage
+    if (bot.tricksWon > 0) {
+      const marriageCard = this.tryDeclareMarriage(validCards);
+      if (marriageCard) {
+        console.log(`[Bot Strategy] Declaring marriage with: ${marriageCard.rank}${marriageCard.suit}`);
+        return marriageCard;
+      }
+    }
+
+    // === 3. Power Suit (A+10) ===
+    const powerCard = this.tryPlayPowerSuit(validCards);
+    if (powerCard) {
+      console.log(`[Bot Strategy] Playing Power Suit: ${powerCard.rank}${powerCard.suit}`);
+      return powerCard;
+    }
+
+    // Fallback: play highest card
+    return this.getHighestCard(validCards);
+  }
+
+  /**
+   * Логика ответа, когда мы НЕ ведём ход
+   */
+  private decideFollowSuit(validCards: Card[]): Card {
+    const leadCard = this.gameState.currentTrick[0].card;
+    const leadSuit = leadCard.suit;
+    const suitCards = getCardsOfSuit(validCards, leadSuit);
+    const trumpSuit = this.gameState.trumpSuit;
+
+    // Нет нужной масти → сбрасываем или козырим
+    if (suitCards.length === 0) {
+      return this.decideDumpOrTrump(validCards);
+    }
+
+    // Есть масть - определяем текущую выигрывающую карту
+    const currentWinnerCard = this.getCurrentWinningCardInTrick();
+    const canBeatCurrentWinner = suitCards.some(c => 
+      getCardStrength(c, trumpSuit) > getCardStrength(currentWinnerCard, trumpSuit)
+    );
+
+    const hasPowerSuitHere = suitCards.some(c => c.rank === 'A') && 
+                            suitCards.some(c => c.rank === '10');
+
+    // === АГРЕССИВНО ЗАБИРАЕМ, если можем и выгодно ===
+    if (canBeatCurrentWinner) {
+      if (hasPowerSuitHere || this.calculateTrickValue(this.gameState.currentTrick) >= 20) {
+        return this.getHighestCard(suitCards);   // забираем
+      }
+    }
+
+    // === НЕ МОЖЕМ ИЛИ НЕ ВЫГОДНО ЗАБИРАТЬ → СБРАСЫВАЕМ САМУЮ МЕЛКУЮ ===
+    return this.getLowestCard(suitCards);
+  }
+
+  /**
+   * Решение: сбросить или пойти козырем (когда нет масти)
+   */
+  private decideDumpOrTrump(validCards: Card[]): Card {
+    const trumpSuit = this.gameState.trumpSuit;
     
-    const isFirstInTrick = this.gameState.currentTrick.length === 0;
+    if (!trumpSuit) {
+      // Нет козыря - сбрасываем самую слабую
+      return this.getLowestCard(validCards);
+    }
+
+    const trumps = getCardsOfSuit(validCards, trumpSuit);
+    
+    if (trumps.length > 0) {
+      const trickValue = this.calculateTrickValue(this.gameState.currentTrick);
+      // Идём козырем если взятка ценная
+      if (trickValue >= 30) {
+        return this.getLowestCard(trumps);
+      }
+    }
+    
+    // Сбрасываем самую слабую карту
+    return this.getLowestCard(validCards);
+  }
+
+  /**
+   * Получить текущую выигрывающую карту в взятке
+   */
+  private getCurrentWinningCardInTrick(): Card {
     const currentTrick = this.gameState.currentTrick;
-    
-    // Update card tracking with current trick cards
-    for (const cardInTrick of currentTrick) {
-      this.markCardPlayed(cardInTrick.card);
+    if (currentTrick.length === 0) {
+      throw new Error('No cards in trick');
     }
     
-    // Strategy 1: First move - play Ace if we have it
-    if (isFirstInTrick) {
-      const ace = validCards.find(c => c.rank === 'A');
-      if (ace) {
-        return ace;
-      }
+    const leadSuit = currentTrick[0].card.suit;
+    const winnerId = determineTrickWinner(
+      currentTrick, 
+      this.gameState.trumpSuit, 
+      leadSuit
+    );
+    
+    const winnerEntry = currentTrick.find(c => c.playerId === winnerId);
+    if (!winnerEntry) {
+      throw new Error('Winner not found');
     }
     
-    // Strategy 2: If someone else led, analyze the lead
-    if (!isFirstInTrick && currentTrick.length > 0) {
-      const leadCard = currentTrick[0].card;
-      const leadSuit = leadCard.suit;
-      const leadStrength = RANK_STRENGTH[leadCard.rank];
-      
-      // Check if we can beat the lead card
-      const suitCards = getCardsOfSuit(validCards, leadSuit);
-      
-      if (suitCards.length > 0) {
-        // We have the suit - should we beat?
-        
-        // Find highest card we can play in this suit
-        const highestInSuit = suitCards.sort((a, b) => 
-          RANK_STRENGTH[b.rank] - RANK_STRENGTH[a.rank]
-        )[0];
-        
-        // Calculate trick value
-        const trickValue = this.calculateTrickValue(currentTrick);
-        
-        // If lead is high card and trick is valuable, try to beat
-        if (leadStrength >= 4 && trickValue >= 20) {
-          if (RANK_STRENGTH[highestInSuit.rank] > leadStrength) {
-            return highestInSuit; // Beat them!
-          }
-        }
-        
-        // If lead is Ace/10, try to beat if possible
-        if ((leadCard.rank === 'A' || leadCard.rank === '10') && 
-            RANK_STRENGTH[highestInSuit.rank] > leadStrength) {
-          return highestInSuit;
-        }
-        
-        // Otherwise, play lowest in suit to "discard"
-        return suitCards.sort((a, b) => 
-          RANK_STRENGTH[a.rank] - RANK_STRENGTH[b.rank]
-        )[0];
-      }
-      
-      // We don't have the suit - decide on trump or dump
-      if (this.gameState.trumpSuit) {
-        const trumpCards = getCardsOfSuit(validCards, this.gameState.trumpSuit);
-        
-        if (trumpCards.length > 0) {
-          // Trump dump strategy - only use if trick is very valuable
-          const currentTrickValue = this.calculateTrickValue(currentTrick);
-          if (currentTrickValue >= 30) {
-            const lowestTrump = trumpCards.sort((a, b) => 
-              RANK_STRENGTH[a.rank] - RANK_STRENGTH[b.rank]
-            )[0];
-            return lowestTrump;
-          }
-        }
-      }
-      
-      // Dump lowest card
-      return validCards.sort((a, b) => 
-        RANK_STRENGTH[a.rank] - RANK_STRENGTH[b.rank]
-      )[0];
-    }
-    
-    // Default: play lowest valid card
-    return validCards.sort((a, b) => 
-      RANK_STRENGTH[a.rank] - RANK_STRENGTH[b.rank]
-    )[0];
+    return winnerEntry.card;
+  }
+
+  /**
+   * Получить самую сильную карту из списка
+   */
+  private getHighestCard(cards: Card[]): Card {
+    if (cards.length === 0) throw new Error('No cards provided');
+    return [...cards].sort((a, b) => RANK_STRENGTH[b.rank] - RANK_STRENGTH[a.rank])[0];
+  }
+
+  /**
+   * Получить самую слабую карту из списка
+   */
+  private getLowestCard(cards: Card[]): Card {
+    if (cards.length === 0) throw new Error('No cards provided');
+    return [...cards].sort((a, b) => RANK_STRENGTH[a.rank] - RANK_STRENGTH[b.rank])[0];
   }
   
   /**
-   * Calculate current trick value
+   * Calculate current trick value with strategic bonuses
    */
   private calculateTrickValue(cards: CardInTrick[]): number {
-    return cards.reduce((sum, c) => sum + CARD_VALUES[c.card.rank], 0);
+    if (cards.length === 0) return 0;
+
+    let value = 0;
+
+    for (const entry of cards) {
+      const card = entry.card;
+      value += this.getCardPoints(card);
+    }
+
+    // Bonus for important cards (A or 10)
+    const hasAceOrTen = cards.some(e => e.card.rank === 'A' || e.card.rank === '10');
+    if (hasAceOrTen) value += 8;
+
+    // If trump already played - trump tricks are much more valuable
+    const hasTrump = cards.some(e => e.card.suit === this.gameState.trumpSuit);
+    if (hasTrump) value += 12;
+
+    // If this could be the last trick in the suit (via tracker)
+    const leadSuit = cards[0].card.suit;
+    const remainingInSuit = this.getRemainingCardsInSuit(leadSuit);
+    if (remainingInSuit <= 2) value += 10; // End of suit - very important
+
+    return value;
+  }
+
+  /**
+   * Get card points for scoring
+   */
+  private getCardPoints(card: Card): number {
+    switch (card.rank) {
+      case 'A': return 11;
+      case '10': return 10;
+      case 'K': return 4;
+      case 'Q': return 3;
+      case 'J': return 2;
+      default: return 0;
+    }
+  }
+
+  /**
+   * Get remaining cards count in a suit
+   */
+  private getRemainingCardsInSuit(suit: Suit): number {
+    return this.remainingCards.get(suit)?.size || 0;
+  }
+
+  /**
+   * Check if we have a marriage that can be declared
+   */
+  private hasUndeclaredMarriage(suit: Suit): boolean {
+    const bot = this.gameState.players.find(p => p.id === this.botId);
+    if (!bot) return false;
+    return hasMarriage(bot.hand, suit);
+  }
+
+  /**
+   * Simple mini-simulation: "What happens if I play this card?"
+   */
+  private simulateCardPlay(cardToPlay: Card, validCards: Card[]): number {
+    const simulatedTrick = [...this.gameState.currentTrick, {
+      playerId: this.botId,
+      card: cardToPlay
+    }];
+
+    const leadSuit = simulatedTrick[0].card.suit;
+    const winnerId = determineTrickWinner(simulatedTrick, this.gameState.trumpSuit, leadSuit);
+    const willWinTrick = winnerId === this.botId;
+
+    let score = this.calculateTrickValue(simulatedTrick);
+
+    if (willWinTrick) {
+      score += 25; // Big bonus for taking the trick
+    } else {
+      // Penalty for losing control
+      if (cardToPlay.rank === 'A' || cardToPlay.rank === '10') {
+        score -= 15;
+      }
+    }
+
+    // Bonus for marriage declaration after this card
+    if (this.willAllowMarriageDeclarationAfterThis(cardToPlay)) {
+      score += 40;
+    }
+
+    return score;
+  }
+
+  /**
+   * Check if this card allows marriage declaration after playing
+   */
+  private willAllowMarriageDeclarationAfterThis(card: Card): boolean {
+    if (card.rank !== 'Q' && card.rank !== 'K') return false;
+    const suit = card.suit;
+    return this.hasUndeclaredMarriage(suit);
+  }
+
+  /**
+   * Try to declare marriage - returns the Q or K card to play
+   */
+  private tryDeclareMarriage(validCards: Card[]): Card | null {
+    const bot = this.gameState.players.find(p => p.id === this.botId);
+    if (!bot) return null;
+
+    // Check if we've won at least one trick
+    if (bot.tricksWon === 0) return null;
+
+    const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
+
+    for (const suit of suits) {
+      if (hasMarriage(bot.hand, suit)) {
+        // Strategy: if all Aces in this suit are already played, we can safely declare
+        const aceRemaining = this.isRankRemaining(suit, 'A');
+        
+        // If no Ace remaining OR we have control (Ace/10), declare marriage
+        const suitCards = getCardsOfSuit(bot.hand, suit);
+        const hasAce = suitCards.some(c => c.rank === 'A');
+        const hasTen = suitCards.some(c => c.rank === '10');
+
+        if (!aceRemaining || hasAce || hasTen) {
+          // Find Q or K of this suit in valid cards
+          const queenCard = validCards.find(c => c.suit === suit && c.rank === 'Q');
+          const kingCard = validCards.find(c => c.suit === suit && c.rank === 'K');
+          
+          // Prefer to play Queen first (lower value card)
+          if (queenCard) return queenCard;
+          if (kingCard) return kingCard;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Try to play Power Suit (A+10 in same suit)
+   */
+  private tryPlayPowerSuit(validCards: Card[]): Card | null {
+    const bot = this.gameState.players.find(p => p.id === this.botId);
+    if (!bot) return null;
+
+    const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
+
+    for (const suit of suits) {
+      const suitCards = getCardsOfSuit(validCards, suit);
+      const hasAce = suitCards.some(c => c.rank === 'A');
+      const hasTen = suitCards.some(c => c.rank === '10');
+
+      if (hasAce && hasTen) {
+        // Play Ace first to control
+        const ace = suitCards.find(c => c.rank === 'A');
+        return ace!;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Try to lead with Ace
+   */
+  private tryLeadAce(validCards: Card[]): Card | null {
+    const ace = validCards.find(c => c.rank === 'A');
+    return ace || null;
   }
   
   /**
@@ -403,23 +661,77 @@ export class BotBrain {
   }
   
   /**
-   * Get strategy description for logging
+   * Get detailed strategy description for logging
    */
   public getStrategyDescription(action: string): string {
     const bot = this.gameState.players.find(p => p.id === this.botId);
     if (!bot) return '';
     
     const handStrength = this.evaluateHand(bot.hand);
+    const talonExpectation = this.calculateTalonExpectation(this.gameState.talon);
+    const validCards = getValidCards(bot.hand, this.gameState.currentTrick, this.gameState.trumpSuit);
     
     switch (action) {
-      case 'bid':
-        return `Hand strength: ${handStrength}, Talon: ${this.gameState.talon.length} cards`;
-      case 'play':
-        const validCards = getValidCards(bot.hand, this.gameState.currentTrick, this.gameState.trumpSuit);
-        return `Valid cards: ${validCards.length}, First in trick: ${this.gameState.currentTrick.length === 0}`;
+      case 'bid': {
+        const maxSafeBid = Math.min(200, bot.score + 120);
+        return `Hand strength: ${handStrength}, Talon expected: ${talonExpectation}, ` +
+               `Total expected: ${handStrength + talonExpectation}, Max safe bid: ${maxSafeBid}`;
+      }
+      case 'play': {
+        const isFirst = this.gameState.currentTrick.length === 0;
+        let desc = `Valid cards: ${validCards.length}, First in trick: ${isFirst}`;
+        
+        // Add marriage info
+        const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
+        const marriages: string[] = [];
+        for (const suit of suits) {
+          if (hasMarriage(bot.hand, suit)) {
+            const hasControl = getCardsOfSuit(bot.hand, suit).some(c => c.rank === 'A' || c.rank === '10');
+            marriages.push(`${suit}${hasControl ? '(with control)' : '(no control)'}`);
+          }
+        }
+        if (marriages.length > 0) {
+          desc += `, Marriages in hand: ${marriages.join(', ')}`;
+        }
+        
+        return desc;
+      }
+      case 'give': {
+        // Analyze what cards bot is giving away
+        const cards = this.decideGiveCards();
+        return `Giving: ${cards.cards.map(c => `${c.rank}${c.suit}`).join(', ')}, ` +
+               `Targets: ${cards.targetPlayerIds.length}`;
+      }
       default:
         return '';
     }
+  }
+  
+  /**
+   * Get marriage info for logging
+   */
+  public getMarriageInfo(): string {
+    const bot = this.gameState.players.find(p => p.id === this.botId);
+    if (!bot) return 'Bot not found';
+    
+    const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
+    const marriages: string[] = [];
+    
+    for (const suit of suits) {
+      if (hasMarriage(bot.hand, suit)) {
+        const suitCards = getCardsOfSuit(bot.hand, suit);
+        const hasAce = suitCards.some(c => c.rank === 'A');
+        const hasTen = suitCards.some(c => c.rank === '10');
+        const controlStatus = hasAce ? 'has Ace' : hasTen ? 'has 10' : 'no control';
+        marriages.push(`${suit} (${controlStatus})`);
+      }
+    }
+    
+    if (marriages.length === 0) {
+      return 'No marriages';
+    }
+    
+    return marriages.join(', ');
   }
 }
 

@@ -265,9 +265,11 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     const brain = createBotBrain(gameState, bot.id);
     const decision = brain.decideBid();
     
-    this.logger.log(`Bot ${bot.nickname} bidding decision: ${decision.action}` + 
-      (decision.amount ? ` ${decision.amount}` : '') +
-      ` - ${brain.getStrategyDescription('bid')}`);
+    this.logger.log(`Bot ${bot.nickname} bidding: ${decision.action.toUpperCase()}` + 
+      (decision.amount ? ` amount=${decision.amount}` : '') +
+      ` - Reason: ${decision.reason}`);
+    this.logger.log(`  Strategy: ${brain.getStrategyDescription('bid')}`);
+    this.logger.log(`  Marriages: ${brain.getMarriageInfo()}`);
     
     if (decision.action === 'pass') {
       return this.gameService.passBid(gameState.id, bot.id);
@@ -284,8 +286,9 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     const cardToPlay = brain.decidePlayCard();
     
     if (cardToPlay) {
-      this.logger.log(`Bot ${bot.nickname} plays ${cardToPlay.rank}${cardToPlay.suit}` + 
-        ` - ${brain.getStrategyDescription('play')}`);
+      this.logger.log(`Bot ${bot.nickname} plays ${cardToPlay.rank}${cardToPlay.suit}`);
+      this.logger.log(`  Strategy: ${brain.getStrategyDescription('play')}`);
+      this.logger.log(`  Marriages: ${brain.getMarriageInfo()}`);
       return this.gameService.playCard(gameState.id, bot.id, cardToPlay);
     }
     
@@ -315,8 +318,10 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     const brain = createBotBrain(gameState, bot.id);
     const decision = brain.decideGiveCards();
     
-    this.logger.log(`Bot ${bot.nickname} gives ${decision.cards.length} cards to opponents: ` +
+    this.logger.log(`Bot ${bot.nickname} gives ${decision.cards.length} cards: ` +
       decision.cards.map(c => `${c.rank}${c.suit}`).join(', '));
+    this.logger.log(`  Strategy: ${brain.getStrategyDescription('give')}`);
+    this.logger.log(`  Marriages: ${brain.getMarriageInfo()}`);
     
     return this.gameService.giveCards(gameState.id, bot.id, decision.cards, decision.targetPlayerIds);
   }
@@ -327,10 +332,14 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
    */
   private botDeclareFinalBid(gameState: GameState, bot: any): GameState {
     const brain = createBotBrain(gameState, bot.id);
+    const handStrength = brain.evaluateHand(bot.hand);
+    const talonExpectation = brain.calculateTalonExpectation(gameState.talon);
     const finalBid = brain.decideFinalBid();
     
-    this.logger.log(`Bot ${bot.nickname} declares final bid: ${finalBid}` +
-      ` - Hand strength: ${brain.evaluateHand(bot.hand)}`);
+    this.logger.log(`Bot ${bot.nickname} declares final bid: ${finalBid}`);
+    this.logger.log(`  Hand strength: ${handStrength}, Talon expected: ${talonExpectation}`);
+    this.logger.log(`  Total expected: ${handStrength + talonExpectation}`);
+    this.logger.log(`  Marriages: ${brain.getMarriageInfo()}`);
     
     return this.gameService.declareFinalBid(gameState.id, bot.id, finalBid);
   }
