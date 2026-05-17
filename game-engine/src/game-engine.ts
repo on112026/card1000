@@ -427,6 +427,70 @@ export function declareFinalBid(gameState: GameState, playerId: string, amount: 
 }
 
 /**
+ * Check if player can automatically declare marriage when playing K or Q
+ * Conditions: not first trick in round, is first in current trick, has marriage in hand for played card's suit
+ */
+function canAutoDeclareMarriage(
+  player: PlayerState,
+  cardPlayed: any,
+  tricksPlayed: number,
+  isFirstInTrick: boolean
+): { canDeclare: boolean; suit?: Suit } {
+  // Only K or Q can trigger auto marriage
+  if (cardPlayed.rank !== 'K' && cardPlayed.rank !== 'Q') {
+    return { canDeclare: false };
+  }
+  
+  // Not the first trick in the round
+  if (tricksPlayed === 0) {
+    return { canDeclare: false };
+  }
+  
+  // Must be first player in current trick
+  if (!isFirstInTrick) {
+    return { canDeclare: false };
+  }
+  
+  // Player already has marriageSuit set means marriage was already declared
+  if (player.marriageSuit) {
+    return { canDeclare: false };
+  }
+  
+  // Check if player has a marriage in hand for the suit of the card played
+  const playedSuit = cardPlayed.suit;
+  if (hasMarriage(player.hand, playedSuit)) {
+    return { canDeclare: true, suit: playedSuit };
+  }
+  
+  return { canDeclare: false };
+}
+
+/**
+ * Automatically declare marriage for a player
+ */
+function autoDeclareMarriage(newState: GameState, playerIndex: number, suit: Suit): void {
+  const player = newState.players[playerIndex];
+  
+  // Calculate marriage points
+  const points = getMarriagePoints(suit);
+  
+  // Add points to player's marriage points
+  player.marriagePoints += points;
+  // Store the suit of the marriage
+  player.marriageSuit = suit;
+  
+  // Declare this suit as new trump (replaces previous trump)
+  newState.trumpSuit = suit;
+  
+  addLog(newState, {
+    playerId: player.id,
+    action: 'MARRIAGE_DECLARED',
+    data: { suit, points, trumpSuit: newState.trumpSuit, auto: true },
+    description: `Player ${player.nickname} automatically declared marriage in ${suit} (${points} points). Trump is now ${newState.trumpSuit}`
+  });
+}
+
+/**
  * Play a card in the current trick
  */
 export function playCard(gameState: GameState, playerId: string, card: any): GameState {
@@ -451,6 +515,11 @@ export function playCard(gameState: GameState, playerId: string, card: any): Gam
     throw new Error(`Invalid play: ${validation.reason}`);
   }
   
+  // Check for automatic marriage declaration BEFORE removing card from hand
+  // This must be done before the card is removed because we need to check if marriage exists
+  const isFirstInTrick = gameState.currentTrick.length === 0;
+  const autoMarriageCheck = canAutoDeclareMarriage(player, card, gameState.tricks.length, isFirstInTrick);
+  
   const newState = { ...gameState };
   
   // Remove card from player's hand
@@ -468,6 +537,11 @@ export function playCard(gameState: GameState, playerId: string, card: any): Gam
     data: { card },
     description: `Player ${player.nickname} played ${card.rank}${card.suit}`
   });
+  
+  // Apply automatic marriage declaration if conditions are met
+  if (autoMarriageCheck.canDeclare && autoMarriageCheck.suit) {
+    autoDeclareMarriage(newState, playerIndex, autoMarriageCheck.suit);
+  }
   
   // Check if trick is complete (3 cards for 3 players)
   console.log(`[GameEngine] Player ${player.nickname} played ${card.rank}${card.suit}, trick length: ${newState.currentTrick.length}/${newState.players.length}`);

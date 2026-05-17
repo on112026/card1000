@@ -260,17 +260,6 @@ export default function GameTable() {
     }
   }
 
-  // Declare marriage
-  const handleDeclareMarriage = (suit: string) => {
-    if (socket && isCurrentPlayer && gameState?.phase === 'trick_playing') {
-      socket.emit('declare_marriage', {
-        gameId,
-        playerId: user?.id,
-        suit
-      })
-    }
-  }
-
   // Calculate points from tricks won by a player (includes card points and marriage bonuses)
   const calculateTrickPoints = (playerId: string): number => {
     if (!gameState) return 0
@@ -320,26 +309,6 @@ export default function GameTable() {
       cardsBySeat[seatPosition] = cardInTrick
     })
     return cardsBySeat
-  }
-
-  // Check if player has a marriage in hand
-  const getAvailableMarriages = () => {
-    if (!currentPlayer || !gameState) return []
-    
-    const suits: string[] = ['hearts', 'diamonds', 'clubs', 'spades']
-    const marriages: string[] = []
-    
-    for (const suit of suits) {
-      const suitCards = currentPlayer.hand.filter((c: any) => c.suit === suit)
-      const hasKing = suitCards.some((c: any) => c.rank === 'K')
-      const hasQueen = suitCards.some((c: any) => c.rank === 'Q')
-      
-      if (hasKing && hasQueen) {
-        marriages.push(suit)
-      }
-    }
-    
-    return marriages
   }
 
   const toggleCardSelection = (card: any) => {
@@ -1034,20 +1003,6 @@ export default function GameTable() {
                   >
                     Declare Final Bid
                   </button>
-                </div>
-              )}
-
-              {gameState.phase === 'trick_playing' && isCurrentPlayer && (
-                <div className="flex gap-2 flex-wrap justify-center">
-                  {getAvailableMarriages().map((suit) => (
-                    <button
-                      key={suit}
-                      onClick={() => handleDeclareMarriage(suit)}
-                      className="bg-yellow-600 hover:bg-yellow-700 px-4 py-3 rounded-lg font-bold transition-all transform hover:scale-105 shadow-lg"
-                    >
-                      Declare {suit === 'hearts' ? '♥' : suit === 'diamonds' ? '♦' : suit === 'clubs' ? '♣' : '♠'} Marriage
-                    </button>
-                  ))}
                 </div>
               )}
             </div>

@@ -15,6 +15,7 @@ import {
 } from '../../game-engine/src/game-engine.js';
 import { getValidCards } from '../../game-engine/src/trick.js';
 import { GameState, GamePhase } from '../../game-engine/src/types.js';
+import { BotBrain, createBotBrain } from '../../game-engine/src/bot-brain.js';
 
 @WebSocketGateway({
   cors: {
@@ -258,48 +259,42 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   }
 
   /**
-   * Bot logic for bidding
+   * Bot logic for bidding - uses BotBrain for smart decisions
    */
   private botBidding(gameState: GameState, bot: any): GameState {
-    const currentBid = gameState.bid;
-    const botScore = bot.score;
+    const brain = createBotBrain(gameState, bot.id);
+    const decision = brain.decideBid();
     
-    // If no one has bid yet (currentBid === 0), bot should open bidding
-    if (currentBid === 0) {
-      const openBid = 100; // Minimum bid is 100
-      this.logger.log(`Bot ${bot.nickname} opens bidding with ${openBid}`);
-      return this.gameService.placeBid(gameState.id, bot.id, openBid);
-    }
+    this.logger.log(`Bot ${bot.nickname} bidding decision: ${decision.action}` + 
+      (decision.amount ? ` ${decision.amount}` : '') +
+      ` - ${brain.getStrategyDescription('bid')}`);
     
-    // Bot will pass if:
-    // - Bid is too high for its score (bid > score + 100)
-    // - Random chance (40% pass rate when bid is reasonable)
-    const maxBid = Math.max(100, botScore + 100);
-    const shouldPass = currentBid >= maxBid || Math.random() < 0.4;
-    
-    if (shouldPass) {
-      this.logger.log(`Bot ${bot.nickname} passes at ${currentBid}`);
+    if (decision.action === 'pass') {
       return this.gameService.passBid(gameState.id, bot.id);
     } else {
-      // Make a bid - ensure it's at least 100
-      const newBid = Math.max(100, currentBid + gameState.rules.biddingStep);
-      this.logger.log(`Bot ${bot.nickname} bids ${newBid}`);
-      return this.gameService.placeBid(gameState.id, bot.id, newBid);
+      return this.gameService.placeBid(gameState.id, bot.id, decision.amount!);
     }
   }
 
   /**
-   * Bot logic for playing cards
+   * Bot logic for playing cards - uses BotBrain for smart decisions
    */
   private botPlayCard(gameState: GameState, bot: any): GameState {
-    // Simple bot logic: play the first valid card
-    const validCards = getValidCards(bot.hand, gameState.currentTrick, gameState.trumpSuit);
+    const brain = createBotBrain(gameState, bot.id);
+    const cardToPlay = brain.decidePlayCard();
     
-    if (validCards.length > 0) {
-      // Simple strategy: play the lowest card first
-      const cardToPlay = validCards[0];
-      this.logger.log(`Bot ${bot.nickname} plays ${cardToPlay.rank}${cardToPlay.suit}`);
+    if (cardToPlay) {
+      this.logger.log(`Bot ${bot.nickname} plays ${cardToPlay.rank}${cardToPlay.suit}` + 
+        ` - ${brain.getStrategyDescription('play')}`);
       return this.gameService.playCard(gameState.id, bot.id, cardToPlay);
+    }
+    
+    // Fallback: play first valid card
+    const validCards = getValidCards(bot.hand, gameState.currentTrick, gameState.trumpSuit);
+    if (validCards.length > 0) {
+      const fallbackCard = validCards[0];
+      this.logger.log(`Bot ${bot.nickname} plays fallback ${fallbackCard.rank}${fallbackCard.suit}`);
+      return this.gameService.playCard(gameState.id, bot.id, fallbackCard);
     }
     
     return gameState;
@@ -314,28 +309,29 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   }
 
   /**
-   * Bot logic for giving cards to opponents
+   * Bot logic for giving cards to opponents - uses BotBrain for smart decisions
    */
   private botGiveCards(gameState: GameState, bot: any): GameState {
-    // Simple bot logic: give lowest cards to opponents
-    const sortedHand = [...bot.hand].sort((a: any, b: any) => a.value - b.value);
-    const cardsToGive = sortedHand.slice(0, 2); // Give 2 cards (one to each opponent)
+    const brain = createBotBrain(gameState, bot.id);
+    const decision = brain.decideGiveCards();
     
-    const targetPlayerIds = gameState.players
-      .filter((p: any) => p.id !== bot.id)
-      .map((p: any) => p.id);
+    this.logger.log(`Bot ${bot.nickname} gives ${decision.cards.length} cards to opponents: ` +
+      decision.cards.map(c => `${c.rank}${c.suit}`).join(', '));
     
-    this.logger.log(`Bot ${bot.nickname} gives ${cardsToGive.length} cards to opponents`);
-    return this.gameService.giveCards(gameState.id, bot.id, cardsToGive, targetPlayerIds);
+    return this.gameService.giveCards(gameState.id, bot.id, decision.cards, decision.targetPlayerIds);
   }
 
 
   /**
-   * Bot logic for declaring final bid
+   * Bot logic for declaring final bid - uses BotBrain for smart decisions
    */
   private botDeclareFinalBid(gameState: GameState, bot: any): GameState {
-    const finalBid = gameState.bid + 10; // Add a bit more to the bid
-    this.logger.log(`Bot ${bot.nickname} declares final bid: ${finalBid}`);
+    const brain = createBotBrain(gameState, bot.id);
+    const finalBid = brain.decideFinalBid();
+    
+    this.logger.log(`Bot ${bot.nickname} declares final bid: ${finalBid}` +
+      ` - Hand strength: ${brain.evaluateHand(bot.hand)}`);
+    
     return this.gameService.declareFinalBid(gameState.id, bot.id, finalBid);
   }
 
