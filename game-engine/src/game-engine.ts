@@ -72,6 +72,7 @@ export function createGameState(
     bid: 0,
     bidderId: null,
     passCount: 0,
+    passedPlayers: [],
     trumpSuit: null,
     tricks: [],
     currentTrick: [],
@@ -99,6 +100,27 @@ function addLog(gameState: GameState, entry: Omit<GameLogEntry, 'timestamp'>): v
 }
 
 /**
+ * Get the next player index in bidding, skipping players who have passed
+ */
+function getNextBiddingPlayerIndex(
+  currentIndex: number,
+  players: PlayerState[],
+  passedPlayers: string[]
+): number {
+  const numPlayers = players.length;
+  // Check up to numPlayers times to find next active player
+  for (let i = 1; i <= numPlayers; i++) {
+    const nextIndex = (currentIndex + i) % numPlayers;
+    const nextPlayerId = players[nextIndex].id;
+    if (!passedPlayers.includes(nextPlayerId)) {
+      return nextIndex;
+    }
+  }
+  // No active players found - shouldn't happen if logic is correct
+  return currentIndex;
+}
+
+/**
  * Start a new game round
  */
 export function startGame(gameState: GameState): GameState {
@@ -117,6 +139,7 @@ export function startGame(gameState: GameState): GameState {
   newState.bid = 0;
   newState.bidderId = null;
   newState.passCount = 0;
+  newState.passedPlayers = [];
   newState.discard = [];
   
   // Create and shuffle deck
@@ -227,8 +250,33 @@ export function placeBid(gameState: GameState, playerId: string, amount: number)
     description: `Player ${player.nickname} bid ${amount}`
   });
   
-  // Move to next player
-  newState.currentPlayerIndex = getNextPlayerIndex(playerIndex, newState.players.length);
+  // Check if bidding is complete (all other players passed)
+  const passedCount = newState.passedPlayers.length;
+  if (passedCount >= newState.players.length - 1 && newState.bid > 0) {
+    // Bidding complete - move to talon phase
+    newState.phase = GamePhase.TALON_OPEN;
+    
+    // Set current player to the winner (bidder)
+    const bidderIndex = newState.players.findIndex(p => p.id === newState.bidderId);
+    if (bidderIndex !== -1) {
+      newState.currentPlayerIndex = bidderIndex;
+    }
+    
+    console.log(`[GameEngine] Bidding complete! Bidder: ${newState.bidderId}, phase: ${newState.phase}, currentPlayer: ${newState.currentPlayerIndex}`);
+    
+    addLog(newState, {
+      playerId: newState.bidderId!,
+      action: 'BIDDING_COMPLETE',
+      data: { bid: newState.bid, bidderId: newState.bidderId },
+      description: `Bidding complete! ${newState.players.find(p => p.id === newState.bidderId)?.nickname} won with bid ${newState.bid}`
+    });
+    
+    newState.updatedAt = Date.now();
+    return newState;
+  }
+  
+  // Move to next player (skipping those who passed)
+  newState.currentPlayerIndex = getNextBiddingPlayerIndex(playerIndex, newState.players, newState.passedPlayers);
   newState.updatedAt = Date.now();
   
   return newState;
@@ -242,6 +290,11 @@ export function passBid(gameState: GameState, playerId: string): GameState {
     throw new Error('Not in bidding phase');
   }
   
+  // Cannot pass on first bid (when bid === 0) - must make a bid
+  if (gameState.bid === 0) {
+    throw new Error('Cannot pass on first bid - must make a bid of at least 100');
+  }
+  
   const playerIndex = gameState.players.findIndex(p => p.id === playerId);
   if (playerIndex === -1) {
     throw new Error('Player not found');
@@ -249,6 +302,11 @@ export function passBid(gameState: GameState, playerId: string): GameState {
   
   if (playerIndex !== gameState.currentPlayerIndex) {
     throw new Error('Not your turn to pass');
+  }
+  
+  // Check if player already passed
+  if (gameState.passedPlayers.includes(playerId)) {
+    throw new Error('Player already passed in this bidding round');
   }
   
   const newState = { ...gameState };
@@ -260,6 +318,9 @@ export function passBid(gameState: GameState, playerId: string): GameState {
     data: {},
     description: `Player ${player.nickname} passed`
   });
+  
+  // Add player to passed players list
+  newState.passedPlayers.push(playerId);
   
   // Increment pass count
   newState.passCount = (newState.passCount || 0) + 1;
@@ -288,8 +349,8 @@ export function passBid(gameState: GameState, playerId: string): GameState {
     return newState;
   }
   
-  // Move to next player
-  newState.currentPlayerIndex = getNextPlayerIndex(playerIndex, newState.players.length);
+  // Move to next player (skipping those who passed)
+  newState.currentPlayerIndex = getNextBiddingPlayerIndex(playerIndex, newState.players, newState.passedPlayers);
   newState.updatedAt = Date.now();
   
   return newState;
@@ -897,7 +958,10 @@ export function getValidActions(gameState: GameState, playerId: string): AnyGame
             actions.push({ type: 'BID', playerId, timestamp: Date.now(), amount: bid });
           }
         }
-        actions.push({ type: 'PASS', playerId, timestamp: Date.now() });
+        // First player (bid === 0) cannot pass - must make a bid
+        if (gameState.bid > 0) {
+          actions.push({ type: 'PASS', playerId, timestamp: Date.now() });
+        }
       }
       break;
       

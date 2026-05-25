@@ -192,23 +192,13 @@ export class BotBrain {
     // Save last decision for logging
     let reason = '';
     
-    // If no one has bid yet - need strong hand to open
+    // If no one has bid yet (currentBid === 0) - player MUST bid, cannot pass!
+    // This is a game rule: the first player in bidding round cannot pass
     if (currentBid === 0) {
-      // Need at least 50 to open with 100
-      if (handStrength >= 50) {
-        reason = `Strong hand to open: strength=${handStrength}, safeBid=${maxSafeBid}`;
-        return { action: 'bid', amount: 100, reason };
-      } else if (handStrength >= 35) {
-        // Moderate hand - might open with 100 but need good talon
-        if (talonExpectation >= 15) {
-          reason = `Moderate hand (${handStrength}) but good talon (${talonExpectation}), opening anyway`;
-          return { action: 'bid', amount: 100, reason };
-        }
-        reason = `Hand too weak to open: strength=${handStrength}, talon expected=${talonExpectation}`;
-        return { action: 'pass', reason };
-      }
-      reason = `Hand too weak: strength=${handStrength}`;
-      return { action: 'pass', reason };
+      // Must make a bid of at least 100
+      // Even with weak hand, must open bidding
+      reason = `Must open bidding (cannot pass): strength=${handStrength}`;
+      return { action: 'bid', amount: 100, reason };
     }
     
     // Someone has bid - calculate if we can beat it

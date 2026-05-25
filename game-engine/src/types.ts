@@ -113,6 +113,7 @@ export interface GameState {
   bid: number;              // Current bid in bidding
   bidderId: string | null; // Who won the bid
   passCount: number;         // Number of consecutive passes in current bidding
+  passedPlayers: string[];   // Players who passed during bidding (excluded from trading)
   trumpSuit: Suit | null;
   tricks: Trick[];         // All played tricks
   currentTrick: CardInTrick[]; // Current trick (up to 3 cards)

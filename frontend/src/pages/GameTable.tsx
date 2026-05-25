@@ -72,6 +72,9 @@ export default function GameTable() {
     scores: Record<string, number>
   }>>([])
 
+  // State for error toast
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
   // Calculate max possible bid based on hand (only marriages + 120)
   const calculateMaxPossibleBid = (hand: any[], trumpSuit: string | null): number => {
     let marriagePoints = 0
@@ -137,6 +140,7 @@ export default function GameTable() {
 
     newSocket.on('error', (error: any) => {
       console.error('Socket error:', error)
+      setErrorMessage(error.message || 'Произошла ошибка')
     })
 
     return () => {
@@ -414,6 +418,19 @@ export default function GameTable() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-950 via-gray-900 to-green-950">
+      {/* Error Toast */}
+      {errorMessage && (
+        <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 bg-red-600 text-white px-6 py-4 rounded-lg shadow-2xl flex items-center gap-4 animate-pulse">
+          <span className="font-bold">{errorMessage}</span>
+          <button
+            onClick={() => setErrorMessage(null)}
+            className="text-white hover:text-gray-200 font-bold text-xl"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Header */}
       <header className="bg-gray-900/80 backdrop-blur-sm border-b border-gray-700 shadow-lg">
         <div className="container mx-auto px-4 py-3 flex justify-between items-center">
