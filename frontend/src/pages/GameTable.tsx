@@ -14,6 +14,7 @@ interface GameState {
     hand: any[]
     tricksWon: number
     isOnBarrel: boolean
+    bolts: number
   }[]
   currentPlayerIndex: number
   bid: number
@@ -70,6 +71,7 @@ export default function GameTable() {
   const [scoreHistory, setScoreHistory] = useState<Array<{
     roundNumber: number
     scores: Record<string, number>
+    bolts: Record<string, number>
   }>>([])
 
   // State for error toast
@@ -166,10 +168,17 @@ export default function GameTable() {
       const hasEntryForRound = scoreHistory.some(entry => entry.roundNumber === currentRoundNumber)
       
       if (!hasEntryForRound) {
+        // Calculate current bolts for all players
+        const currentBolts: Record<string, number> = {}
+        gameState.players.forEach(player => {
+          currentBolts[player.id] = player.bolts || 0
+        })
+
         // Add new entry to the beginning of history (newest first)
         const newEntry = {
           roundNumber: currentRoundNumber,
-          scores: currentScores
+          scores: currentScores,
+          bolts: currentBolts
         }
 
         setScoreHistory(prev => {
@@ -479,9 +488,14 @@ export default function GameTable() {
               }`}>
                 <div className="flex justify-between items-center mb-2">
                   <span className="font-medium text-white text-lg">{leftTopOpponent.nickname}</span>
-                  {leftTopOpponent.isOnBarrel && (
-                    <span className="text-yellow-500 text-sm font-bold">🛢 Barrel</span>
-                  )}
+                  <div className="flex gap-2">
+                    {leftTopOpponent.bolts > 0 && (
+                      <span className="text-red-500 text-sm font-bold" title="Bolts">⚡ {leftTopOpponent.bolts}</span>
+                    )}
+                    {leftTopOpponent.isOnBarrel && (
+                      <span className="text-yellow-500 text-sm font-bold">🛢 Barrel</span>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-sm">
                   <div className="text-gray-400">Score: <span className="text-white font-bold">{leftTopOpponent.score}</span></div>
@@ -511,9 +525,14 @@ export default function GameTable() {
               }`}>
                 <div className="flex justify-between items-center mb-2">
                   <span className="font-medium text-white text-lg">{rightTopOpponent.nickname}</span>
-                  {rightTopOpponent.isOnBarrel && (
-                    <span className="text-yellow-500 text-sm font-bold">🛢 Barrel</span>
-                  )}
+                  <div className="flex gap-2">
+                    {rightTopOpponent.bolts > 0 && (
+                      <span className="text-red-500 text-sm font-bold" title="Bolts">⚡ {rightTopOpponent.bolts}</span>
+                    )}
+                    {rightTopOpponent.isOnBarrel && (
+                      <span className="text-yellow-500 text-sm font-bold">🛢 Barrel</span>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-sm">
                   <div className="text-gray-400">Score: <span className="text-white font-bold">{rightTopOpponent.score}</span></div>
@@ -546,9 +565,14 @@ export default function GameTable() {
               }`}>
                 <div className="flex justify-between items-center mb-2">
                   <span className="font-medium text-white text-lg">{leftCenterOpponent.nickname}</span>
-                  {leftCenterOpponent.isOnBarrel && (
-                    <span className="text-yellow-500 text-sm font-bold">🛢 Barrel</span>
-                  )}
+                  <div className="flex gap-2">
+                    {leftCenterOpponent.bolts > 0 && (
+                      <span className="text-red-500 text-sm font-bold" title="Bolts">⚡ {leftCenterOpponent.bolts}</span>
+                    )}
+                    {leftCenterOpponent.isOnBarrel && (
+                      <span className="text-yellow-500 text-sm font-bold">🛢 Barrel</span>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-sm">
                   <div className="text-gray-400">Score: <span className="text-white font-bold">{leftCenterOpponent.score}</span></div>
@@ -803,7 +827,10 @@ export default function GameTable() {
                             </td>
                             {gameState.players.map(player => (
                               <td key={player.id} className="px-1 py-1 text-center text-gray-200 border-b border-gray-700 font-mono">
-                                {entry.scores[player.id] || 0}
+                                <span className="mr-1">{entry.scores[player.id] || 0}</span>
+                                {entry.bolts && entry.bolts[player.id] > 0 && (
+                                  <span className="text-red-500 text-xs" title={`${entry.bolts[player.id]} bolts`}>⚡</span>
+                                )}
                               </td>
                             ))}
                           </tr>
@@ -830,6 +857,9 @@ export default function GameTable() {
                       Score: <span className="text-white font-bold">{currentPlayer.score}</span> | 
                       Tricks: <span className="text-white font-bold">{currentPlayer.tricksWon}</span> | 
                       Round: <span className="text-green-400 font-bold">{calculateTrickPoints(currentPlayer.id)}</span>
+                      {currentPlayer.bolts > 0 && (
+                        <span className="ml-2 text-red-500 font-bold" title="Bolts">⚡ {currentPlayer.bolts}</span>
+                      )}
                     </div>
                   </div>
                   {gameState.phase === 'trick_playing' && isCurrentPlayer && (

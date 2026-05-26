@@ -208,7 +208,7 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   /**
    * Process bot's turn
    */
-  private processBotTurn(gameId: string): void {
+  private async processBotTurn(gameId: string): Promise<void> {
     const gameState = this.gameService.getGameState(gameId);
     if (!gameState) return;
     
@@ -242,7 +242,7 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
           break;
           
         case GamePhase.TRICK_PLAYING:
-          newState = this.botPlayCard(gameState, currentPlayer);
+          newState = await this.botPlayCard(gameState, currentPlayer);
           break;
       }
       
@@ -281,7 +281,7 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   /**
    * Bot logic for playing cards - uses BotBrain for smart decisions
    */
-  private botPlayCard(gameState: GameState, bot: any): GameState {
+  private async botPlayCard(gameState: GameState, bot: any): Promise<GameState> {
     const brain = createBotBrain(gameState, bot.id);
     const cardToPlay = brain.decidePlayCard();
     
@@ -289,7 +289,7 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       this.logger.log(`Bot ${bot.nickname} plays ${cardToPlay.rank}${cardToPlay.suit}`);
       this.logger.log(`  Strategy: ${brain.getStrategyDescription('play')}`);
       this.logger.log(`  Marriages: ${brain.getMarriageInfo()}`);
-      return this.gameService.playCard(gameState.id, bot.id, cardToPlay);
+      return await this.gameService.playCard(gameState.id, bot.id, cardToPlay);
     }
     
     // Fallback: play first valid card
@@ -297,7 +297,7 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     if (validCards.length > 0) {
       const fallbackCard = validCards[0];
       this.logger.log(`Bot ${bot.nickname} plays fallback ${fallbackCard.rank}${fallbackCard.suit}`);
-      return this.gameService.playCard(gameState.id, bot.id, fallbackCard);
+      return await this.gameService.playCard(gameState.id, bot.id, fallbackCard);
     }
     
     return gameState;
@@ -385,14 +385,14 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   }
 
   @SubscribeMessage('play_card')
-  handlePlayCard(
+  async handlePlayCard(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { gameId: string; playerId: string; card: any }
   ) {
     this.logger.log(`Player ${data.playerId} playing card in game ${data.gameId}`);
     
     try {
-      const newState = this.gameService.playCard(data.gameId, data.playerId, data.card);
+      await this.gameService.playCard(data.gameId, data.playerId, data.card);
       
       // Broadcast new state
       this.broadcastGameState(data.gameId);

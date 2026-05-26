@@ -30,7 +30,7 @@ export const DEFAULT_RULES: RuleSet = {
   barrelAt: 880,
   need1005ToWin: false,
   goldenKonFirst3Rounds: true,
-  boltAfter3Zeros: 'consecutive',
+  boltAfter3Zeros: 'any', // 'none' | 'any' | 'consecutive' - 'any' means 3 non-consecutive zero rounds = 120 penalty
   marriageFromFirstTrick: false,
   fourNinesPenaltyOrBonus: 'none', // 'none' | '360' | '200' | '100' | '-360'
   darkBidAllowed: false,
@@ -798,35 +798,44 @@ function scoreRound(gameState: GameState): GameState {
       } else {
         // Missed the bid - lose the bid amount (with golden kon multiplier)
         player.score -= adjustedBid;
-                
-        // Check for bolts (3 zeros in a row or total)
-        if (bidderPoints === 0) {
-          player.bolts++;
-          addLog(newState, {
-            playerId: player.id,
-            action: 'BOLT',
-            data: { bolts: player.bolts },
-            description: `${player.nickname} got a bolt! (${player.bolts} total)`
-          });
-                    
-          // Check for 3 bolts penalty
-          if (player.bolts >= 3 && newState.rules.boltAfter3Zeros !== 'none') {
-            addLog(newState, {
-              playerId: player.id,
-              action: 'THREE_BOLTS',
-              data: { bolts: player.bolts },
-              description: `${player.nickname} has 3 bolts!`
-            });
-            // Apply penalty based on rules
-          }
-        } else {
-          // Reset bolts if made some points
-          player.bolts = 0;
-        }
       }
     } else {
       // Other players: gain their points (with golden kon multiplier)
       player.score += adjustedPoints;
+    }
+    
+    // Handle bolts for ALL players (not just bidder) when they get 0 points
+    if (points === 0 && newState.rules.boltAfter3Zeros !== 'none') {
+      // For 'any' rule: any 3 zero rounds = penalty (bolts don't reset)
+      // For 'consecutive' rule: only 3 consecutive zeros = penalty
+      
+      player.bolts++;
+      addLog(newState, {
+        playerId: player.id,
+        action: 'BOLT',
+        data: { bolts: player.bolts },
+        description: `${player.nickname} got a bolt! (${player.bolts} total)`
+      });
+      
+      // Check if penalty should be applied (3 bolts)
+      if (player.bolts >= 3) {
+        // Apply 120 point penalty
+        player.score -= 120;
+        
+        addLog(newState, {
+          playerId: player.id,
+          action: 'BOLT_PENALTY',
+          data: { penalty: 120, bolts: player.bolts },
+          description: `${player.nickname} got 3 bolts! 120 points penalty applied! Total score: ${player.score}`
+        });
+        
+        // Reset bolts after penalty
+        player.bolts = 0;
+      }
+    } else if (newState.rules.boltAfter3Zeros === 'consecutive' && points > 0) {
+      // For consecutive rule: reset bolts when points > 0
+      // For 'any' rule: bolts accumulate and don't reset
+      player.bolts = 0;
     }
         
     // Note: Marriage points are already added to trick.points in finishTrick(),

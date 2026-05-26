@@ -79,7 +79,6 @@ export class GameService {
       }
 
       // Reconstruct game state from DB
-      // This is simplified - in reality, you'd reconstruct from saved state
       gameState = createGameState(gameId, game.players.map(p => ({
         id: p.userId,
         nickname,
@@ -197,7 +196,7 @@ export class GameService {
   /**
    * Play a card
    */
-  playCard(gameId: string, playerId: string, card: any): GameState {
+  async playCard(gameId: string, playerId: string, card: any): Promise<GameState> {
     const gameState = this.activeGames.get(gameId);
     if (!gameState) {
       throw new Error('Game not found');
@@ -207,6 +206,9 @@ export class GameService {
     this.activeGames.set(gameId, newState);
     
     this.logAction(gameId, playerId, 'PLAY_CARD', { card }, newState);
+    
+    // Sync bolts to database after each card play (round might end after this play)
+    await this.syncBoltsToDatabase(gameId);
     
     return newState;
   }
@@ -327,5 +329,38 @@ export class GameService {
    */
   clearReplay(gameId: string): void {
     clearReplayEvents(gameId);
+  }
+
+  /**
+   * Sync bolts from game state to database
+   * Called after each card play (round might end after this play)
+   */
+  async syncBoltsToDatabase(gameId: string): Promise<void> {
+    const gameState = this.activeGames.get(gameId);
+    if (!gameState) {
+      this.logger.warn(`Cannot sync bolts: game ${gameId} not found in memory`);
+      return;
+    }
+
+    try {
+      // Get all game players from database
+      const gamePlayers = await this.prisma.gamePlayer.findMany({
+        where: { gameId },
+      });
+
+      // Update bolts for each player
+      for (const player of gameState.players) {
+        const gamePlayer = gamePlayers.find(gp => gp.userId === player.id);
+        if (gamePlayer && gamePlayer.bolts !== player.bolts) {
+          await this.prisma.gamePlayer.update({
+            where: { id: gamePlayer.id },
+            data: { bolts: player.bolts },
+          });
+          this.logger.log(`Synced bolts for player ${player.id}: ${player.bolts}`);
+        }
+      }
+    } catch (error) {
+      this.logger.error('Failed to sync bolts to database', error);
+    }
   }
 }
