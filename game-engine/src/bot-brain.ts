@@ -697,32 +697,51 @@ export class BotBrain {
     }
   }
   
-  /**
-   * Get marriage info for logging
-   */
-  public getMarriageInfo(): string {
-    const bot = this.gameState.players.find(p => p.id === this.botId);
-    if (!bot) return 'Bot not found';
-    
-    const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
-    const marriages: string[] = [];
-    
-    for (const suit of suits) {
-      if (hasMarriage(bot.hand, suit)) {
-        const suitCards = getCardsOfSuit(bot.hand, suit);
-        const hasAce = suitCards.some(c => c.rank === 'A');
-        const hasTen = suitCards.some(c => c.rank === '10');
-        const controlStatus = hasAce ? 'has Ace' : hasTen ? 'has 10' : 'no control';
-        marriages.push(`${suit} (${controlStatus})`);
-      }
+/**
+ * Get marriage info for logging
+ */
+public getMarriageInfo(): string {
+  const bot = this.gameState.players.find(p => p.id === this.botId);
+  if (!bot) return 'Bot not found';
+  
+  const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
+  const marriages: string[] = [];
+  
+  for (const suit of suits) {
+    if (hasMarriage(bot.hand, suit)) {
+      const suitCards = getCardsOfSuit(bot.hand, suit);
+      const hasAce = suitCards.some(c => c.rank === 'A');
+      const hasTen = suitCards.some(c => c.rank === '10');
+      const controlStatus = hasAce ? 'has Ace' : hasTen ? 'has 10' : 'no control';
+      marriages.push(`${suit} (${controlStatus})`);
     }
-    
-    if (marriages.length === 0) {
-      return 'No marriages';
-    }
-    
-    return marriages.join(', ');
   }
+  
+  if (marriages.length === 0) {
+    return 'No marriages';
+  }
+  
+  return marriages.join(', ');
+}
+
+/**
+ * Decide whether to request a redeal
+ * Bot ALWAYS requests redeal when conditions are met
+ * 
+ * @param hand - The player's hand cards
+ * @param talon - The talon cards (optional)
+ * @param condition - The condition that allows redeal ('four_nines', 'less_than_14_points', 'less_than_5_talon')
+ * @returns true if bot wants to redeal, false otherwise
+ */
+public shouldRedeal(
+  hand: Card[], 
+  talon?: Card[], 
+  condition?: string
+): boolean {
+  // Bot ALWAYS chooses to redeal when conditions are met
+  console.log(`[Bot ${this.botId}] Redeal decision: condition=${condition}, ALWAYS choosing redeal`);
+  return true;
+}
 }
 
 /**

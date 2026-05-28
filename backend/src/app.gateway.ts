@@ -225,22 +225,26 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       let newState: GameState | null = null;
       
       switch (gameState.phase) {
+        case GamePhase.REDEAL_REQUEST:
+          newState = this.botRedealDecision(gameState, currentPlayer);
+          break;
+           
         case GamePhase.BIDDING:
           newState = this.botBidding(gameState, currentPlayer);
           break;
-          
+           
         case GamePhase.TALON_OPEN:
           newState = this.botTakeTalon(gameState, currentPlayer);
           break;
-          
+           
         case GamePhase.GIVE_CARDS:
           newState = this.botGiveCards(gameState, currentPlayer);
           break;
-          
+           
         case GamePhase.DECLARE_FINAL_BID:
           newState = this.botDeclareFinalBid(gameState, currentPlayer);
           break;
-          
+           
         case GamePhase.TRICK_PLAYING:
           newState = await this.botPlayCard(gameState, currentPlayer);
           break;
@@ -342,6 +346,79 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     this.logger.log(`  Marriages: ${brain.getMarriageInfo()}`);
     
     return this.gameService.declareFinalBid(gameState.id, bot.id, finalBid);
+  }
+
+  /**
+   * Bot logic for redeal decision - always requests redeal
+   */
+  private botRedealDecision(gameState: GameState, bot: any): GameState {
+    const brain = createBotBrain(gameState, bot.id);
+    const shouldRedeal = brain.shouldRedeal(bot.hand);
+    
+    this.logger.log(`Bot ${bot.nickname} redeal decision: ${shouldRedeal ? 'REQUEST REDEAL' : 'KEEP CARDS'}`);
+    
+    const newState = this.gameService.makeRedealDecision(gameState.id, bot.id, shouldRedeal);
+    
+    // Send notification to other players about redeal decision
+    this.sendRedealNotification(gameState.id, bot.id, bot.nickname, shouldRedeal);
+    
+    return newState;
+  }
+
+  /**
+   * Send redeal notification to all players except the one who made the decision
+   */
+  private sendRedealNotification(gameId: string, playerId: string, nickname: string, wantRedeal: boolean): void {
+    const message = wantRedeal 
+      ? `${nickname} запросил(а) пересдачу карт!`
+      : `${nickname} оставил(а) карты без пересдачи.`;
+    
+    const gameState = this.gameService.getGameState(gameId);
+    if (!gameState) return;
+    
+    // Send notification to all connected players
+    for (const player of gameState.players) {
+      if (player.id !== playerId) {
+        const socketId = this.playerSockets.get(player.id);
+        if (socketId) {
+          this.server.to(socketId).emit('redeal_notification', {
+            playerId,
+            nickname,
+            wantRedeal,
+            message,
+            newPhase: gameState.phase
+          });
+        }
+      }
+    }
+  }
+
+  @SubscribeMessage('redeal_decision')
+  handleRedealDecision(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { gameId: string; playerId: string; wantRedeal: boolean }
+  ) {
+    this.logger.log(`Player ${data.playerId} redeal decision: ${data.wantRedeal ? 'REQUEST REDEAL' : 'KEEP CARDS'} in game ${data.gameId}`);
+    
+    try {
+      const newState = this.gameService.makeRedealDecision(data.gameId, data.playerId, data.wantRedeal);
+      
+      // Get player nickname for notification
+      const gameState = this.gameService.getGameState(data.gameId);
+      const player = gameState?.players.find(p => p.id === data.playerId);
+      const nickname = player?.nickname || 'Игрок';
+      
+      // Send notification to other players about redeal decision
+      this.sendRedealNotification(data.gameId, data.playerId, nickname, data.wantRedeal);
+      
+      // Broadcast new state
+      this.broadcastGameState(data.gameId);
+      
+      // Schedule bot action if needed
+      this.scheduleBotAction(data.gameId);
+    } catch (error) {
+      client.emit('error', { message: error.message });
+    }
   }
 
   @SubscribeMessage('place_bid')

@@ -201,6 +201,20 @@ export function hasLessThan14Points(hand: Card[]): boolean {
 }
 
 /**
+ * Calculate points in talon (3 cards)
+ */
+export function calculateTalonPoints(talon: Card[]): number {
+  return talon.reduce((sum, card) => sum + card.value, 0);
+}
+
+/**
+ * Check if talon has less than 5 points
+ */
+export function hasLessThan5PointsInTalon(talon: Card[]): boolean {
+  return calculateTalonPoints(talon) < 5;
+}
+
+/**
  * Get all marriages in a hand
  */
 export function getMarriages(hand: Card[]): { suit: Suit, hasKing: boolean, hasQueen: boolean }[] {

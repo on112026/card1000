@@ -78,6 +78,9 @@ export default function GameTable() {
   // State for error toast
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
+  // State for redeal notification
+  const [notificationMessage, setNotificationMessage] = useState<string | null>(null)
+
   // Calculate max possible bid based on hand (only marriages + 120)
   const calculateMaxPossibleBid = (hand: any[], trumpSuit: string | null): number => {
     let marriagePoints = 0
@@ -139,6 +142,23 @@ export default function GameTable() {
       setSelectedCards([])
       setSelectedTargets([])
       setFinalBidAmount(state.bid > 0 ? state.bid : 100)
+    })
+
+    // Listen for redeal notifications
+    newSocket.on('redeal_notification', (data: {
+      playerId: string
+      nickname: string
+      wantRedeal: boolean
+      message: string
+      newPhase: string
+    }) => {
+      console.log('Redeal notification received:', data)
+      // Show notification about redeal decision
+      setNotificationMessage(data.message)
+      // Auto-hide after 5 seconds
+      setTimeout(() => {
+        setNotificationMessage(null)
+      }, 5000)
     })
 
     newSocket.on('error', (error: any) => {
@@ -259,6 +279,17 @@ export default function GameTable() {
         gameId,
         playerId: user?.id,
         amount: gameState.bid
+      })
+    }
+  }
+
+  // Handle redeal decision
+  const handleRedealDecision = (wantRedeal: boolean) => {
+    if (socket) {
+      socket.emit('redeal_decision', {
+        gameId,
+        playerId: user?.id,
+        wantRedeal
       })
     }
   }
@@ -438,6 +469,13 @@ export default function GameTable() {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* Redeal Notification Toast */}
+      {notificationMessage && (
+        <div className="fixed bottom-20 left-1/2 transform -translate-x-1/2 z-50 bg-yellow-600 text-white px-6 py-4 rounded-lg shadow-2xl animate-pulse">
+          <span className="font-bold">{notificationMessage}</span>
         </div>
       )}
 
@@ -973,6 +1011,35 @@ export default function GameTable() {
                 >
                   Start Game
                 </button>
+              )}
+
+              {gameState.phase === 'redeal_request' && isCurrentPlayer && (
+                <div className="flex flex-col gap-4 w-full max-w-md mx-auto">
+                  <div className="bg-yellow-600/20 border-2 border-yellow-500 rounded-lg p-4 text-center">
+                    <p className="text-yellow-400 font-bold text-lg mb-2">Пересдача карт</p>
+                    <p className="text-gray-300 text-sm">
+                      Условия для пересдачи выполнены (четыре девятки или недостаточно очков). 
+                      Хотите запросить пересдачу карт?
+                    </p>
+                    <p className="text-gray-400 text-xs mt-2">
+                      При пересдаче номер раунда и первый игрок не меняются
+                    </p>
+                  </div>
+                  <div className="flex gap-4 justify-center">
+                    <button
+                      onClick={() => handleRedealDecision(true)}
+                      className="bg-red-600 hover:bg-red-700 px-8 py-3 rounded-lg font-bold transition-all transform hover:scale-105 shadow-lg"
+                    >
+                      Пересдача карт
+                    </button>
+                    <button
+                      onClick={() => handleRedealDecision(false)}
+                      className="bg-green-600 hover:bg-green-700 px-8 py-3 rounded-lg font-bold transition-all transform hover:scale-105 shadow-lg"
+                    >
+                      Оставить карты
+                    </button>
+                  </div>
+                </div>
               )}
 
               {gameState.phase === 'bidding' && isCurrentPlayer && (

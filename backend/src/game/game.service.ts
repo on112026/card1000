@@ -12,7 +12,9 @@ import {
   declareMarriage,
   getReplayEvents,
   clearReplayEvents,
+  makeRedealDecision,
 } from '../../../game-engine/src/game-engine.js';
+import { GamePhase } from '../../../game-engine/src/types.js';
 import { GameState, RuleSet } from '../../../game-engine/src/types.js';
 
 @Injectable()
@@ -362,5 +364,37 @@ export class GameService {
     } catch (error) {
       this.logger.error('Failed to sync bolts to database', error);
     }
+  }
+
+  /**
+   * Make a redeal decision
+   * If wantRedeal is true, redeal cards
+   * Otherwise, continue to bidding or next phase
+   */
+  makeRedealDecision(gameId: string, playerId: string, wantRedeal: boolean): GameState {
+    const gameState = this.activeGames.get(gameId);
+    if (!gameState) {
+      throw new Error('Game not found');
+    }
+
+    const newState = makeRedealDecision(gameState, playerId, wantRedeal);
+    this.activeGames.set(gameId, newState);
+    
+    this.logAction(gameId, playerId, 'REDEAL_DECISION', { wantRedeal }, newState);
+    
+    this.logger.log(`Redeal decision: player ${playerId} ${wantRedeal ? 'requested redeal' : 'kept cards'}`);
+    
+    return newState;
+  }
+
+  /**
+   * Check if game is in redeal request phase
+   */
+  isRedealRequestPhase(gameId: string): boolean {
+    const gameState = this.activeGames.get(gameId);
+    if (!gameState) {
+      return false;
+    }
+    return gameState.phase === GamePhase.REDEAL_REQUEST;
   }
 }

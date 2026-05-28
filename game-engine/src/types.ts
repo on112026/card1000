@@ -62,7 +62,8 @@ export enum GamePhase {
   DECLARE_FINAL_BID = 'declare_final_bid',
   TRICK_PLAYING = 'trick_playing',
   SCORING = 'scoring',
-  ROUND_FINISHED = 'round_finished'
+  ROUND_FINISHED = 'round_finished',
+  REDEAL_REQUEST = 'redeal_request'
 }
 
 // Game status
@@ -143,7 +144,9 @@ export type GameActionType =
   | 'FINISH_TRICK'
   | 'SCORE_ROUND'
   | 'NEXT_ROUND'
-  | 'GAME_OVER';
+  | 'GAME_OVER'
+  | 'REDEAL_REQUEST'
+  | 'REDEAL_DECISION';
 
 // Base game action interface
 export interface GameAction {
@@ -187,6 +190,11 @@ export interface DeclareMarriageAction extends GameAction {
   suit: Suit;
 }
 
+export interface RedealAction extends GameAction {
+  type: 'REDEAL_DECISION';
+  wantRedeal: boolean;
+}
+
 export type AnyGameAction =
   | GameAction
   | BidAction
@@ -195,7 +203,8 @@ export type AnyGameAction =
   | DiscardAction
   | DeclareFinalBidAction
   | PlayCardAction
-  | DeclareMarriageAction;
+  | DeclareMarriageAction
+  | RedealAction;
 
 // Helper type for suit display
 export const SUIT_SYMBOLS: Record<Suit, string> = {

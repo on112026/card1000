@@ -4,7 +4,7 @@
 // ============================================
 
 import { GameState, GamePhase, GameStatus, PlayerState, RuleSet, GameLogEntry, AnyGameAction, Suit } from './types';
-import { createShuffledDeck, dealCards, sortHand, removeCardFromHand, calculateHandPoints, hasFourNines, hasLessThan14Points, hasMarriage } from './deck';
+import { createShuffledDeck, dealCards, sortHand, removeCardFromHand, calculateHandPoints, hasFourNines, hasLessThan14Points, hasMarriage, calculateTalonPoints, hasLessThan5PointsInTalon } from './deck';
 import { determineTrickWinner, calculateTrickPoints, canPlayCard, isValidBid, isBiddingComplete, getNextPlayerIndex, isGameOver, getValidCards, getMarriagePoints } from './trick';
 
 // Import functions that we'll re-export (avoid circular calls)
@@ -180,19 +180,24 @@ export function startGame(gameState: GameState): GameState {
     description: `Dealt ${hands[0].length} cards to each player`
   });
     
-  // Check for automatic redeal (4 nines or <14 points)
-  const hasAutoRedeal = newState.players.some(player => 
-    hasFourNines(player.hand) || hasLessThan14Points(player.hand)
-  );
+  // Check for redeal condition: only 4 nines at start
+  const playerWithFourNines = newState.players.find(player => hasFourNines(player.hand));
+     
+  if (playerWithFourNines) {
+    // Set phase to redeal_request so player can decide
+    newState.phase = GamePhase.REDEAL_REQUEST;
     
-  if (hasAutoRedeal) {
     addLog(newState, {
-      playerId: undefined,
-      action: 'AUTOMATIC_REDEAL',
-      data: {},
-      description: 'Automatic redeal triggered (4 nines or <14 points)'
+      playerId: playerWithFourNines.id,
+      action: 'REDEAL_REQUEST',
+      data: { condition: 'four_nines', reason: `У игрока ${playerWithFourNines.nickname} четыре девятки` },
+      description: `Пересдача: У игрока ${playerWithFourNines.nickname} четыре девятки`
     });
-    // In production, trigger reshuffle
+    
+    console.log(`[GameEngine] Redeal condition detected: four nines at start, setting phase to REDEAL_REQUEST`);
+    
+    newState.updatedAt = Date.now();
+    return newState;
   }
     
   // Check for 4 nines penalty/bonus
@@ -375,6 +380,9 @@ export function takeTalon(gameState: GameState, playerId: string): GameState {
   
   const newState = { ...gameState };
   
+  // Save original talon for redeal check BEFORE adding to hand
+  const originalTalon = [...newState.talon];
+  
   // Add talon cards to player's hand
   player.hand = sortHand([...player.hand, ...newState.talon]);
   newState.talon = [];
@@ -382,9 +390,29 @@ export function takeTalon(gameState: GameState, playerId: string): GameState {
   addLog(newState, {
     playerId,
     action: 'TAKE_TALON',
-    data: { cards: newState.talon.length },
+    data: { cards: originalTalon.length },
     description: `Player ${player.nickname} took the talon`
   });
+  
+  // Check for redeal condition: <5 points in talon
+  const talonRedealCondition = checkTalonRedealCondition(newState, originalTalon);
+  
+  if (talonRedealCondition) {
+    // Set phase to redeal_request so player can decide
+    newState.phase = GamePhase.REDEAL_REQUEST;
+    
+    addLog(newState, {
+      playerId: talonRedealCondition.playerId,
+      action: 'REDEAL_REQUEST',
+      data: { condition: talonRedealCondition.condition, reason: talonRedealCondition.reason },
+      description: `Пересдача: ${talonRedealCondition.reason}`
+    });
+    
+    console.log(`[GameEngine] Redeal condition detected: ${talonRedealCondition.reason}, setting phase to REDEAL_REQUEST`);
+    
+    newState.updatedAt = Date.now();
+    return newState;
+  }
   
   newState.phase = GamePhase.GIVE_CARDS;
   newState.updatedAt = Date.now();
@@ -441,6 +469,26 @@ export function giveCards(
     }
   }
   player.hand = updatedHand;
+    
+  // Check for redeal conditions after giveCards: four nines or <14 points for ANY player
+  const postGiveRedealCondition = checkPostGiveCardsRedealConditions(newState);
+  
+  if (postGiveRedealCondition) {
+    // Set phase to redeal_request so player can decide
+    newState.phase = GamePhase.REDEAL_REQUEST;
+    
+    addLog(newState, {
+      playerId: postGiveRedealCondition.playerId,
+      action: 'REDEAL_REQUEST',
+      data: { condition: postGiveRedealCondition.condition, reason: postGiveRedealCondition.reason },
+      description: `Пересдача: ${postGiveRedealCondition.reason}`
+    });
+    
+    console.log(`[GameEngine] Redeal condition detected after giveCards: ${postGiveRedealCondition.reason}, setting phase to REDEAL_REQUEST`);
+    
+    newState.updatedAt = Date.now();
+    return newState;
+  }
     
   newState.phase = GamePhase.DECLARE_FINAL_BID;
     
@@ -1107,4 +1155,244 @@ export function declareMarriage(
     
   newState.updatedAt = Date.now();
   return newState;
+}
+
+// ============================================
+// Redeal functionality
+// ============================================
+
+/**
+ * Check conditions that could trigger a redeal request
+ * Returns information about which player can request redeal and the reason
+ */
+export interface RedealCondition {
+  playerId: string;
+  condition: 'four_nines' | 'less_than_14_points' | 'less_than_5_talon';
+  reason: string;
+  canRequest: boolean;
+}
+
+/**
+ * Check if any player has conditions for redeal after initial deal
+ */
+export function checkInitialRedealConditions(gameState: GameState): RedealCondition | null {
+  for (const player of gameState.players) {
+    if (hasFourNines(player.hand)) {
+      return {
+        playerId: player.id,
+        condition: 'four_nines',
+        reason: `У игрока ${player.nickname} четыре девятки`,
+        canRequest: true
+      };
+    }
+    if (hasLessThan14Points(player.hand)) {
+      return {
+        playerId: player.id,
+        condition: 'less_than_14_points',
+        reason: `У игрока ${player.nickname} менее 14 очков в руке`,
+        canRequest: true
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Check if talon has less than 5 points (for takeTalon phase)
+ */
+export function checkTalonRedealCondition(gameState: GameState, originalTalon: any[]): RedealCondition | null {
+  if (hasLessThan5PointsInTalon(originalTalon) && gameState.bidderId) {
+    return {
+      playerId: gameState.bidderId,
+      condition: 'less_than_5_talon',
+      reason: `Менее 5 очков в прикупе (${calculateTalonPoints(originalTalon)} очков)`,
+      canRequest: true
+    };
+  }
+  return null;
+}
+
+/**
+ * Check conditions after giveCards (hand may have changed)
+ */
+export function checkPostGiveCardsRedealConditions(gameState: GameState): RedealCondition | null {
+  // Check the bidder (who took talon)
+  if (gameState.bidderId) {
+    const bidder = gameState.players.find(p => p.id === gameState.bidderId);
+    if (bidder) {
+      if (hasFourNines(bidder.hand)) {
+        return {
+          playerId: bidder.id,
+          condition: 'four_nines',
+          reason: `У игрока ${bidder.nickname} четыре девятки`,
+          canRequest: true
+        };
+      }
+      if (hasLessThan14Points(bidder.hand)) {
+        return {
+          playerId: bidder.id,
+          condition: 'less_than_14_points',
+          reason: `У игрока ${bidder.nickname} менее 14 очков в руке`,
+          canRequest: true
+        };
+      }
+    }
+  }
+  
+  // Also check all other players for four nines or <14 points
+  for (const player of gameState.players) {
+    if (player.id === gameState.bidderId) continue; // Already checked
+    
+    if (hasFourNines(player.hand)) {
+      return {
+        playerId: player.id,
+        condition: 'four_nines',
+        reason: `У игрока ${player.nickname} четыре девятки`,
+        canRequest: true
+      };
+    }
+    if (hasLessThan14Points(player.hand)) {
+      return {
+        playerId: player.id,
+        condition: 'less_than_14_points',
+        reason: `У игрока ${player.nickname} менее 14 очков в руке`,
+        canRequest: true
+      };
+    }
+  }
+  
+  return null;
+}
+
+/**
+ * Redeal cards - reshuffle and redeal
+ * Preserves: dealerIndex, roundNumber, currentPlayerIndex (first player)
+ */
+export function redealCards(gameState: GameState): GameState {
+  const newState = { ...gameState };
+  
+  // Save values that should be preserved
+  const savedDealerIndex = newState.dealerIndex;
+  const savedRoundNumber = newState.roundNumber;
+  const savedCurrentPlayerIndex = newState.currentPlayerIndex;
+  
+  console.log(`[GameEngine] Redealing cards - preserving: dealer=${savedDealerIndex}, round=${savedRoundNumber}, firstPlayer=${savedCurrentPlayerIndex}`);
+  
+  // Reset round-specific state
+  newState.status = 'dealing';
+  newState.phase = GamePhase.DEALING;
+  newState.tricks = [];
+  newState.currentTrick = [];
+  newState.trumpSuit = null;
+  newState.trumpDeclaredBy = null;
+  newState.bid = 0;
+  newState.bidderId = null;
+  newState.passCount = 0;
+  newState.passedPlayers = [];
+  newState.discard = [];
+  
+  // Create and shuffle new deck
+  const deck = createShuffledDeck();
+  
+  // Check for Golden Kon (last 3 rounds)
+  if (newState.rules.goldenKonFirst3Rounds && newState.roundNumber <= 3) {
+    newState.goldenKon = true;
+  } else {
+    newState.goldenKon = false;
+  }
+  
+  // Deal new cards
+  const { talon, hands } = dealCards(deck, newState.players.length, 7);
+  
+  // Update player hands
+  newState.players.forEach((player, index) => {
+    player.hand = sortHand(hands[index]);
+    player.tricksWon = 0;
+    // Reset marriage-related state
+    player.marriageSuit = undefined;
+    player.marriagePoints = 0;
+  });
+  
+  newState.talon = talon;
+  
+  // Restore preserved values
+  newState.dealerIndex = savedDealerIndex;
+  newState.roundNumber = savedRoundNumber;
+  newState.currentPlayerIndex = savedCurrentPlayerIndex;
+  
+  // Calculate next player after dealer (same logic as in startGame)
+  newState.currentPlayerIndex = getNextPlayerIndex(newState.dealerIndex, newState.players.length);
+  
+  addLog(newState, {
+    playerId: undefined,
+    action: 'REDEAL_CARDS',
+    data: { 
+      preserved: {
+        dealerIndex: savedDealerIndex,
+        roundNumber: savedRoundNumber,
+        firstPlayerIndex: savedCurrentPlayerIndex
+      }
+    },
+    description: `Cards redealt! Round ${savedRoundNumber} continues with same first player`
+  });
+  
+  newState.updatedAt = Date.now();
+  newState.phase = GamePhase.BIDDING;
+  
+  return newState;
+}
+
+/**
+ * Make a decision about redeal
+ * If wantRedeal is true, redeal cards
+ * Otherwise, continue to bidding or next phase
+ */
+export function makeRedealDecision(
+  gameState: GameState, 
+  playerId: string, 
+  wantRedeal: boolean
+): GameState {
+  if (gameState.phase !== GamePhase.REDEAL_REQUEST) {
+    throw new Error('Not in redeal request phase');
+  }
+  
+  const newState = { ...gameState };
+  const player = newState.players.find(p => p.id === playerId);
+  
+  if (!player) {
+    throw new Error('Player not found');
+  }
+  
+  addLog(newState, {
+    playerId,
+    action: 'REDEAL_DECISION',
+    data: { wantRedeal },
+    description: wantRedeal 
+      ? `Игрок ${player.nickname} запросил пересдачу карт`
+      : `Игрок ${player.nickname} оставил карты`
+  });
+  
+  if (wantRedeal) {
+    // Perform redeal
+    return redealCards(newState);
+  }
+  
+  // Continue to bidding phase
+  newState.phase = GamePhase.BIDDING;
+  newState.updatedAt = Date.now();
+  
+  return newState;
+}
+
+/**
+ * Check if game is in redeal request phase and return the condition info
+ */
+export function getRedealCondition(gameState: GameState): RedealCondition | null {
+  if (gameState.phase !== GamePhase.REDEAL_REQUEST) {
+    return null;
+  }
+  
+  // The condition should be stored in the game state or determined from context
+  // For now, we return null and let the caller handle the context
+  return null;
 }
