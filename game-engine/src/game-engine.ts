@@ -74,6 +74,7 @@ export function createGameState(
     passCount: 0,
     passedPlayers: [],
     trumpSuit: null,
+    trumpDeclaredBy: null,
     tricks: [],
     currentTrick: [],
     talon: [],
@@ -136,6 +137,7 @@ export function startGame(gameState: GameState): GameState {
   newState.tricks = [];
   newState.currentTrick = [];
   newState.trumpSuit = null;
+  newState.trumpDeclaredBy = null;
   newState.bid = 0;
   newState.bidderId = null;
   newState.passCount = 0;
@@ -542,11 +544,13 @@ function autoDeclareMarriage(newState: GameState, playerIndex: number, suit: Sui
   
   // Declare this suit as new trump (replaces previous trump)
   newState.trumpSuit = suit;
+  // Track who declared the trump
+  newState.trumpDeclaredBy = player.id;
   
   addLog(newState, {
     playerId: player.id,
     action: 'MARRIAGE_DECLARED',
-    data: { suit, points, trumpSuit: newState.trumpSuit, auto: true },
+    data: { suit, points, trumpSuit: newState.trumpSuit, trumpDeclaredBy: newState.trumpDeclaredBy, auto: true },
     description: `Player ${player.nickname} automatically declared marriage in ${suit} (${points} points). Trump is now ${newState.trumpSuit}`
   });
 }
@@ -1091,11 +1095,13 @@ export function declareMarriage(
   
   // Declare this suit as new trump (replaces previous trump)
   newState.trumpSuit = suit as Suit;
+  // Track who declared the trump
+  newState.trumpDeclaredBy = playerId;
     
   addLog(newState, {
     playerId,
     action: 'MARRIAGE_DECLARED',
-    data: { suit, points, trumpSuit: newState.trumpSuit },
+    data: { suit, points, trumpSuit: newState.trumpSuit, trumpDeclaredBy: newState.trumpDeclaredBy },
     description: `Player ${player.nickname} declared marriage in ${suit} (${points} points). Trump is now ${newState.trumpSuit}`
   });
     

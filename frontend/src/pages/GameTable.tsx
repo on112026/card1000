@@ -20,6 +20,7 @@ interface GameState {
   bid: number
   bidderId: string | null
   trumpSuit: string | null
+  trumpDeclaredBy: string | null
   tricks: any[]
   currentTrick: any[]
   talon: any[]
@@ -450,17 +451,27 @@ export default function GameTable() {
               {gameState.trumpSuit && (
                 <span className="text-gray-300">
                   Trump: <span className={`font-bold ${
-                    gameState.trumpSuit === 'hearts' || gameState.trumpSuit === 'diamonds' ? 'text-red-600' : 'text-black'
+                    gameState.trumpSuit === 'hearts' || gameState.trumpSuit === 'diamonds' ? 'text-red-600' : 'text-blue-600'
                   }`}>
                     {gameState.trumpSuit === 'hearts' ? '♥' :
                      gameState.trumpSuit === 'diamonds' ? '♦' :
                      gameState.trumpSuit === 'clubs' ? '♣' : '♠'} {gameState.trumpSuit}
                   </span>
+                  {gameState.trumpDeclaredBy && (
+                    <span className="text-gray-400 text-sm ml-1">
+                      ({gameState.players.find(p => p.id === gameState.trumpDeclaredBy)?.nickname || 'Unknown'})
+                    </span>
+                  )}
                 </span>
               )}
               {gameState.bid > 0 && (
                 <div className="text-xl font-bold text-yellow-400">
                   Bid: {gameState.bid}
+                  {gameState.bidderId && (
+                    <span className="text-gray-400 text-sm ml-1">
+                      ({gameState.players.find(p => p.id === gameState.bidderId)?.nickname || 'Unknown'})
+                    </span>
+                  )}
                 </div>
               )}
               <button

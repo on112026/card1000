@@ -115,6 +115,7 @@ export interface GameState {
   passCount: number;         // Number of consecutive passes in current bidding
   passedPlayers: string[];   // Players who passed during bidding (excluded from trading)
   trumpSuit: Suit | null;
+  trumpDeclaredBy: string | null; // Player who declared/established the trump
   tricks: Trick[];         // All played tricks
   currentTrick: CardInTrick[]; // Current trick (up to 3 cards)
   talon: Card[];           // Talon (3 cards)
