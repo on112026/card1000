@@ -128,6 +128,11 @@ export interface GameState {
   logs: GameLogEntry[];     // Full audit log
   createdAt: number;
   updatedAt: number;
+  redealAllowedForPlayerId?: string; // ID of player who can make redeal decision
+  redealCondition?: {
+    condition: 'four_nines' | 'less_than_14_points' | 'less_than_5_talon';
+    reason: string;
+  }; // Store the redeal condition for display
 }
 
 // Action types for game events

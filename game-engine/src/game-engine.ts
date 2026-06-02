@@ -180,25 +180,55 @@ export function startGame(gameState: GameState): GameState {
     description: `Dealt ${hands[0].length} cards to each player`
   });
     
-  // Check for redeal condition: only 4 nines at start
-  const playerWithFourNines = newState.players.find(player => hasFourNines(player.hand));
+   // Check for redeal condition: only 4 nines at start
+   const playerWithFourNines = newState.players.find(player => hasFourNines(player.hand));
+      
+   if (playerWithFourNines) {
+     // Set phase to redeal_request so player can decide
+     newState.phase = GamePhase.REDEAL_REQUEST;
+     // Allow the player with four nines to decide on redeal
+     newState.redealAllowedForPlayerId = playerWithFourNines.id;
+     newState.redealCondition = {
+       condition: 'four_nines',
+       reason: `У игрока ${playerWithFourNines.nickname} четыре девятки`
+     };
      
-  if (playerWithFourNines) {
-    // Set phase to redeal_request so player can decide
-    newState.phase = GamePhase.REDEAL_REQUEST;
-    
-    addLog(newState, {
-      playerId: playerWithFourNines.id,
-      action: 'REDEAL_REQUEST',
-      data: { condition: 'four_nines', reason: `У игрока ${playerWithFourNines.nickname} четыре девятки` },
-      description: `Пересдача: У игрока ${playerWithFourNines.nickname} четыре девятки`
-    });
-    
-    console.log(`[GameEngine] Redeal condition detected: four nines at start, setting phase to REDEAL_REQUEST`);
-    
-    newState.updatedAt = Date.now();
-    return newState;
-  }
+     addLog(newState, {
+       playerId: playerWithFourNines.id,
+       action: 'REDEAL_REQUEST',
+       data: { condition: 'four_nines', reason: `У игрока ${playerWithFourNines.nickname} четыре девятки` },
+       description: `Пересдача: У игрока ${playerWithFourNines.nickname} четыре девятки`
+     });
+     
+     console.log(`[GameEngine] Redeal condition detected: four nines at start, setting phase to REDEAL_REQUEST`);
+     
+     newState.updatedAt = Date.now();
+     return newState;
+   }
+     
+   // Check for redeal condition: less than 14 points at start (for ANY player)
+   for (const player of newState.players) {
+     if (hasLessThan14Points(player.hand)) {
+       newState.phase = GamePhase.REDEAL_REQUEST;
+       newState.redealAllowedForPlayerId = player.id;
+       newState.redealCondition = {
+         condition: 'less_than_14_points',
+         reason: `У игрока ${player.nickname} менее 14 очков в руке`
+       };
+       
+       addLog(newState, {
+         playerId: player.id,
+         action: 'REDEAL_REQUEST',
+         data: { condition: 'less_than_14_points', reason: `У игрока ${player.nickname} менее 14 очков в руке` },
+         description: `Пересдача: У игрока ${player.nickname} менее 14 очков в руке`
+       });
+       
+       console.log(`[GameEngine] Redeal condition detected: less than 14 points at start, setting phase to REDEAL_REQUEST`);
+       
+       newState.updatedAt = Date.now();
+       return newState;
+     }
+   }
     
   // Check for 4 nines penalty/bonus
   if (newState.rules.fourNinesPenaltyOrBonus !== 'none') {
@@ -400,6 +430,12 @@ export function takeTalon(gameState: GameState, playerId: string): GameState {
   if (talonRedealCondition) {
     // Set phase to redeal_request so player can decide
     newState.phase = GamePhase.REDEAL_REQUEST;
+    // Allow the bidder to decide on redeal (they are the only one who saw the talon)
+    newState.redealAllowedForPlayerId = talonRedealCondition.playerId;
+    newState.redealCondition = {
+      condition: talonRedealCondition.condition,
+      reason: talonRedealCondition.reason
+    };
     
     addLog(newState, {
       playerId: talonRedealCondition.playerId,
@@ -476,6 +512,12 @@ export function giveCards(
   if (postGiveRedealCondition) {
     // Set phase to redeal_request so player can decide
     newState.phase = GamePhase.REDEAL_REQUEST;
+    // Allow the affected player to decide on redeal
+    newState.redealAllowedForPlayerId = postGiveRedealCondition.playerId;
+    newState.redealCondition = {
+      condition: postGiveRedealCondition.condition,
+      reason: postGiveRedealCondition.reason
+    };
     
     addLog(newState, {
       playerId: postGiveRedealCondition.playerId,
@@ -1356,12 +1398,21 @@ export function makeRedealDecision(
     throw new Error('Not in redeal request phase');
   }
   
+  // Verify that the player has the right to make this decision
+  if (gameState.redealAllowedForPlayerId && playerId !== gameState.redealAllowedForPlayerId) {
+    throw new Error('Only the player with redeal permission can make this decision');
+  }
+  
   const newState = { ...gameState };
   const player = newState.players.find(p => p.id === playerId);
   
   if (!player) {
     throw new Error('Player not found');
   }
+  
+  // Clear redeal permission after decision is made
+  newState.redealAllowedForPlayerId = undefined;
+  newState.redealCondition = undefined;
   
   addLog(newState, {
     playerId,

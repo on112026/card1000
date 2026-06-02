@@ -1,11 +1,21 @@
-// ============================================
-// BotBrain - AI Brain for Thousand card game
-// Advanced strategy with card counting
-// ============================================
-
 import { Card, Suit, Rank, PlayerState, GameState, CardInTrick, MARRIAGE_POINTS } from './types.js';
 import { hasSuit, getCardsOfSuit, hasMarriage, sortHand } from './deck.js';
 import { getValidCards, determineTrickWinner, getCardStrength } from './trick.js';
+import { 
+  evaluateHand, 
+  evaluateSuit, 
+  evaluateMarriages, 
+  calculateTalonExpectation,
+  calculateOptimalBid,
+  getCardsToDiscard,
+  HandEvaluation 
+} from './HandEvaluator.js';
+import { 
+  TrickSimulator, 
+  createTrickSimulator, 
+  greedyEvaluateCard 
+} from './TrickSimulator.js';
+import { CardTracker, createCardTracker } from './CardTracker.js';
 
 // Card values for scoring
 const CARD_VALUES: Record<Rank, number> = {
@@ -34,14 +44,19 @@ export class BotBrain {
   private gameState: GameState;
   private botId: string;
   
-  // Card tracking
+  // Card tracking - legacy
   private remainingCards: Map<Suit, Set<Rank>> = new Map();
   private playedCards: Card[] = [];
+  
+  // Advanced card tracker with counting
+  private cardTracker: CardTracker;
   
   constructor(gameState: GameState, botId: string) {
     this.gameState = gameState;
     this.botId = botId;
     this.initializeCardTracker();
+    // Initialize advanced card tracker
+    this.cardTracker = createCardTracker(gameState, botId);
   }
   
   /**
@@ -167,12 +182,14 @@ export class BotBrain {
   
   /**
    * Decide on bidding with detailed analysis
+   * Uses advanced HandEvaluator for better decisions
    */
   public decideBid(): { action: 'bid' | 'pass'; amount?: number; reason: string } {
     const bot = this.gameState.players.find(p => p.id === this.botId);
     if (!bot) return { action: 'pass', reason: 'Bot not found' };
     
     const currentBid = this.gameState.bid;
+    const playerIndex = this.gameState.players.findIndex(p => p.id === this.botId);
     
     // Check if bot can bid at all (dark bid rule: score <= -120 cannot raise bid)
     // Exception: player can always open with 100 when currentBid === 0
@@ -181,9 +198,10 @@ export class BotBrain {
       return { action: 'pass', reason };
     }
     
-    const handStrength = this.evaluateHand(bot.hand);
-    const talonExpectation = this.calculateTalonExpectation(this.gameState.talon);
-    const expectedScore = handStrength + talonExpectation;
+    // Use advanced hand evaluation
+    const evaluation = evaluateHand(bot.hand, this.gameState, playerIndex);
+    const expectedScore = evaluation.totalScore;
+    const risk = evaluation.risk;
     
     // Calculate maximum safe bid based on score
     const maxScore = bot.score + 120;
@@ -197,51 +215,57 @@ export class BotBrain {
     if (currentBid === 0) {
       // Must make a bid of at least 100
       // Even with weak hand, must open bidding
-      reason = `Must open bidding (cannot pass): strength=${handStrength}`;
+      reason = `Must open bidding (cannot pass): evalScore=${expectedScore}, marriages=${evaluation.marriageCount}`;
       return { action: 'bid', amount: 100, reason };
     }
     
     // Someone has bid - calculate if we can beat it
     const bidToBeat = currentBid + this.gameState.rules.biddingStep;
     
+    // Adjust expected score by risk factor
+    const adjustedScore = expectedScore * (1 - risk / 200);
+    
+    // HARD LIMIT: If risk is too high (>30%), don't bid higher
+    if (risk > 30) {
+      reason = `Risk too high (${risk}% > 30%): passing to avoid overbidding`;
+      return { action: 'pass', reason };
+    }
+    
     // Check if we can realistically meet the bid
-    if (expectedScore >= bidToBeat - 10) {
+    if (adjustedScore >= bidToBeat - 10) {
       // We can likely meet this bid
       if (bidToBeat <= maxSafeBid) {
-        reason = `Can likely meet bid: expected=${expectedScore}, bidToBeat=${bidToBeat}, maxSafe=${maxSafeBid}`;
+        reason = `Can likely meet bid: eval=${expectedScore}, adj=${Math.round(adjustedScore)}, bidToBeat=${bidToBeat}, maxSafe=${maxSafeBid}, risk=${risk}%`;
         return { action: 'bid', amount: Math.min(bidToBeat, 200), reason };
       } else {
         // Bid is higher than safe but we might make it
-        if (expectedScore >= bidToBeat + 10) {
-          reason = `Risky but doable: expected=${expectedScore}, bid=${bidToBeat}`;
+        if (adjustedScore >= bidToBeat + 10) {
+          reason = `Risky but doable: eval=${Math.round(adjustedScore)}, bid=${bidToBeat}, risk=${risk}%`;
           return { action: 'bid', amount: Math.min(bidToBeat, 200), reason };
         }
-        reason = `Bid too risky: expected=${expectedScore}, bid=${bidToBeat}, maxSafe=${maxSafeBid}`;
+        reason = `Bid too risky: eval=${Math.round(adjustedScore)}, bid=${bidToBeat}, maxSafe=${maxSafeBid}, risk=${risk}%`;
         return { action: 'pass', reason };
       }
     }
     
     // Can't meet the bid - pass
-    reason = `Cannot meet bid: expected=${expectedScore}, need=${bidToBeat}`;
+    reason = `Cannot meet bid: eval=${Math.round(adjustedScore)}, need=${bidToBeat}, risk=${risk}%`;
     return { action: 'pass', reason };
   }
   
   /**
    * Decide which cards to give to opponents
+   * Uses advanced HandEvaluator for better discard decisions
    */
   public decideGiveCards(): { cards: Card[]; targetPlayerIds: string[] } {
     const bot = this.gameState.players.find(p => p.id === this.botId);
     if (!bot) return { cards: [], targetPlayerIds: [] };
     
-    // Sort cards by "uselessness" - lowest value first, avoid giving control cards
-    const sortedHand = [...bot.hand].sort((a, b) => {
-      const valueA = this.getCardUselessness(a);
-      const valueB = this.getCardUselessness(b);
-      return valueA - valueB;
-    });
+    // Use advanced evaluation to determine which cards to discard
+    const cardsToDiscard = getCardsToDiscard(bot.hand, this.gameState.trumpSuit);
     
     // Give first 2 cards (one to each opponent)
-    const cardsToGive = sortedHand.slice(0, 2);
+    const cardsToGive = cardsToDiscard.slice(0, 2);
     
     const targetPlayerIds = this.gameState.players
       .filter(p => p.id !== this.botId)
@@ -251,7 +275,8 @@ export class BotBrain {
   }
   
   /**
-   * How "useless" a card is (higher = more useless to keep)
+   * Legacy method - kept for compatibility
+   * @deprecated Use getCardsToDiscard from HandEvaluator instead
    */
   private getCardUselessness(card: Card): number {
     // Keep high cards (A, 10, K, Q) - low uselessness
@@ -269,16 +294,26 @@ export class BotBrain {
   
   /**
    * Decide final bid after seeing talon
+   * Uses advanced HandEvaluator for better decisions
    */
   public decideFinalBid(): number {
     const bot = this.gameState.players.find(p => p.id === this.botId);
     if (!bot) return this.gameState.bid;
     
-    const handStrength = this.evaluateHand(bot.hand);
+    const playerIndex = this.gameState.players.findIndex(p => p.id === this.botId);
+    const evaluation = evaluateHand(bot.hand, this.gameState, playerIndex);
     const currentBid = this.gameState.bid;
     
-    // Add small increment to final bid if hand is strong
-    if (handStrength >= currentBid + 20) {
+    // Calculate optimal bid using the advanced evaluator
+    const optimalBid = calculateOptimalBid(evaluation, bot.score);
+    
+    // Increase bid if hand is significantly stronger than current bid
+    if (evaluation.totalScore >= currentBid + 30) {
+      return Math.min(Math.max(optimalBid, currentBid + 10), 200);
+    }
+    
+    // If risk is low and we have good marriage potential, consider raising
+    if (evaluation.risk < 30 && evaluation.marriageCount > 0) {
       return Math.min(currentBid + 10, 200);
     }
     
@@ -287,8 +322,9 @@ export class BotBrain {
   
   /**
    * Main decision making for playing a card - FIXED VERSION
+   * Uses Monte Carlo simulation for better decisions
    */
-  public decidePlayCard(): Card | null {
+  public decidePlayCard(useMonteCarlo: boolean = false): Card | null {
     const bot = this.gameState.players.find(p => p.id === this.botId);
     if (!bot) return null;
 
@@ -303,11 +339,32 @@ export class BotBrain {
       this.markCardPlayed(entry.card);
     }
 
+    // Use Monte Carlo simulation if requested (more accurate but slower)
+    if (useMonteCarlo && validCards.length > 1 && !isLeading) {
+      try {
+        const simulator = createTrickSimulator(this.gameState, this.botId, 100);
+        return simulator.getBestCard(validCards);
+      } catch (e) {
+        console.log(`[Bot] Monte Carlo failed, falling back to greedy: ${e}`);
+      }
+    }
+
+    // Use greedy evaluation as fallback
+    if (validCards.length > 1 && !isLeading) {
+      const scoredCards = validCards.map(card => ({
+        card,
+        score: greedyEvaluateCard(card, this.gameState, this.botId)
+      }));
+      scoredCards.sort((a, b) => b.score - a.score);
+      console.log(`[Bot Strategy] Greedy evaluation: ${scoredCards.map(s => `${s.card.rank}${s.card.suit}=${s.score}`).join(', ')}`);
+      return scoredCards[0].card;
+    }
+
     // ====================== ОСНОВНАЯ ЛОГИКА ======================
     if (isLeading) {
       return this.decideLeadCard(validCards);
     } else {
-      return this.decideFollowSuit(validCards);   // ← Самое важное исправление
+      return this.decideFollowSuit(validCards);
     }
   }
 
@@ -348,6 +405,7 @@ export class BotBrain {
 
   /**
    * Логика ответа, когда мы НЕ ведём ход
+   * УЛУЧШЕНО: использует CardTracker для подсчёта карт
    */
   private decideFollowSuit(validCards: Card[]): Card {
     const leadCard = this.gameState.currentTrick[0].card;
@@ -360,7 +418,38 @@ export class BotBrain {
       return this.decideDumpOrTrump(validCards);
     }
 
-    // Есть масть - определяем текущую выигрывающую карту
+    // === ИСПОЛЬЗУЕМ CARD TRACKER ДЛЯ ПРИНЯТИЯ РЕШЕНИЙ ===
+    // Получаем анализ масти
+    const suitAnalysis = this.cardTracker.analyzeSuit(leadSuit);
+    const highestRemaining = suitAnalysis.highestRankRemaining;
+    
+    // Логируем информацию о картах
+    console.log(`[Card Tracker] ${leadSuit}: played=${suitAnalysis.cardsPlayed.map(c => c.rank).join(',')}, remaining=${suitAnalysis.cardsRemaining.map(c => c.rank).join(',')}, highest=${highestRemaining}`);
+
+    // Проверяем: если высокая карта уже вышла - можно играть смелее
+    if (highestRemaining && RANK_STRENGTH[highestRemaining] <= RANK_STRENGTH['J']) {
+      console.log(`[Bot Strategy] High cards exhausted in ${leadSuit}, playing more aggressively`);
+    }
+
+    // Проверим: есть ли на столе карта старше чем та, которую мы хотим побить
+    const alreadyPlayedInSuit = this.gameState.currentTrick
+      .filter(c => c.card.suit === leadSuit)
+      .map(c => c.card);
+    
+    const highestPlayedInSuit = alreadyPlayedInSuit.length > 0 
+      ? [...alreadyPlayedInSuit].sort((a, b) => RANK_STRENGTH[b.rank] - RANK_STRENGTH[a.rank])[0]
+      : null;
+    
+    // Если на столе уже есть A - не пытаемся брать (все равно проиграем)
+    if (highestPlayedInSuit && highestPlayedInSuit.rank === 'A') {
+      console.log(`[Bot Strategy] A already on table in ${leadSuit}, dumping small card`);
+      return this.getLowestCard(suitCards);
+    }
+    
+    // Если на столе уже есть 10 - A ещё может выиграть, но 10 уже нет
+    // (это уже учтено в canWinTrickWith через CardTracker)
+
+    // Используем cardTracker для проверки - можем ли мы выиграть с этой картой?
     const currentWinnerCard = this.getCurrentWinningCardInTrick();
     const canBeatCurrentWinner = suitCards.some(c => 
       getCardStrength(c, trumpSuit) > getCardStrength(currentWinnerCard, trumpSuit)
@@ -369,9 +458,18 @@ export class BotBrain {
     const hasPowerSuitHere = suitCards.some(c => c.rank === 'A') && 
                             suitCards.some(c => c.rank === '10');
 
-    // === АГРЕССИВНО ЗАБИРАЕМ, если можем и выгодно ===
+    // === АГРЕССИВНО ЗАБИРАЕМ, только если УВЕРЕНЫ что выиграем ===
     if (canBeatCurrentWinner) {
-      if (hasPowerSuitHere || this.calculateTrickValue(this.gameState.currentTrick) >= 20) {
+      const currentWinnerStrength = getCardStrength(currentWinnerCard, trumpSuit);
+      const ourBestCard = this.getHighestCard(suitCards);
+      const ourBestStrength = getCardStrength(ourBestCard, trumpSuit);
+      const strengthMargin = ourBestStrength - currentWinnerStrength;
+      
+      // Используем cardTracker: проверяем есть ли ещё более высокие карты в масти
+      const canWinWithBest = this.cardTracker.canWinTrickWith(ourBestCard, trumpSuit);
+      
+      if (canWinWithBest && (strengthMargin >= 10 || hasPowerSuitHere || this.calculateTrickValue(this.gameState.currentTrick) >= 20)) {
+        console.log(`[Bot Strategy] Confident win with ${ourBestCard.rank}${ourBestCard.suit}, taking trick`);
         return this.getHighestCard(suitCards);   // забираем
       }
     }

@@ -29,6 +29,11 @@ interface GameState {
   rules: {
     biddingStep: number
   }
+  redealAllowedForPlayerId?: string // ID игрока, который может принять решение о пересдаче
+  redealCondition?: {
+    condition: string
+    reason: string
+  }
 }
 
 // Константы очков за браки
@@ -957,7 +962,7 @@ export default function GameTable() {
                           (gameState.phase === 'give_cards' && selectedCards.length >= 2 && !isSelected)
                         }
                         className={`bg-white text-black rounded-lg p-2 w-16 h-24 flex flex-col items-center justify-center transition-all shadow-md ${
-                          isCurrentPlayer && (gameState.phase === 'give_cards' || gameState.phase === 'trick_playing')
+                          isCurrentPlayer && (gameState.phase === 'give_cards' || gameState.phase === 'trick_playing' || gameState.phase === 'redeal_request')
                             ? 'hover:bg-gray-100 cursor-pointer transform hover:scale-105 hover:shadow-xl'
                             : 'opacity-60 cursor-not-allowed'
                         } ${isSelected ? 'ring-3 ring-yellow-500 bg-yellow-50' : ''}`}
@@ -1013,13 +1018,12 @@ export default function GameTable() {
                 </button>
               )}
 
-              {gameState.phase === 'redeal_request' && isCurrentPlayer && (
+              {gameState.phase === 'redeal_request' && gameState.redealAllowedForPlayerId === user?.id && (
                 <div className="flex flex-col gap-4 w-full max-w-md mx-auto">
                   <div className="bg-yellow-600/20 border-2 border-yellow-500 rounded-lg p-4 text-center">
                     <p className="text-yellow-400 font-bold text-lg mb-2">Пересдача карт</p>
                     <p className="text-gray-300 text-sm">
-                      Условия для пересдачи выполнены (четыре девятки или недостаточно очков). 
-                      Хотите запросить пересдачу карт?
+                      {gameState.redealCondition?.reason || 'Условия для пересдачи выполнены. Хотите запросить пересдачу карт?'}
                     </p>
                     <p className="text-gray-400 text-xs mt-2">
                       При пересдаче номер раунда и первый игрок не меняются
