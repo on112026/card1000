@@ -1,4 +1,4 @@
-FROM node:18-alpine AS builder
+FROM node:18-bullseye-slim AS builder
 
 WORKDIR /app/
 
@@ -8,7 +8,8 @@ COPY backend ./backend/
 
 # Собираем game-engine (чтобы получить JS файлы)
 WORKDIR /app/game-engine
-RUN npm ci && npm run build
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefer-offline --no-audit && npm run build
 
 # Заменяем папку src на копию dist, чтобы импорты вида .../src/...js работали
 RUN rm -rf src && cp -r dist src/
@@ -17,8 +18,8 @@ RUN rm -rf src && cp -r dist src/
 WORKDIR /app/backend/
 
 # Устанавливаем зависимости бэкенда
-COPY package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefer-offline --no-audit
 
 # Собираем бэкенд
 RUN npm run build
@@ -29,7 +30,10 @@ RUN npx prisma generate
 # Удаляем dev-зависимости
 RUN npm prune --omit=dev
 
-FROM node:18-alpine
+FROM node:18-bullseye-slim
+
+# Устанавливаем системные зависимости для Prisma
+RUN apt-get update && apt-get install -y libssl1.1 ca-certificates && rm -rf /var/lib/apt/lists/*
 
 # Рабочая директория - корень, чтобы импорты вида ../../../game-engine/... работали
 WORKDIR /app/
@@ -40,8 +44,9 @@ COPY --from=builder /app/backend/ ./backend/
 # Копируем game-engine в корень (нужен для работы приложения)
 COPY --from=builder /app/game-engine ./game-engine/
 
+# Создаем скрипт запуска с миграциями
+RUN echo '#!/bin/sh\ncd /app/backend\necho "Running Prisma migrations..."\nnpx prisma migrate deploy\necho "Starting backend..."\nnode dist/main.js' > /app/start.sh && chmod +x /app/start.sh
+
 EXPOSE 3001
 
-WORKDIR /app/backend/
-
-CMD ["node", "dist/main.js"]
+CMD ["/app/start.sh"]
